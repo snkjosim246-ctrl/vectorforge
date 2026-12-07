@@ -3082,7 +3082,7 @@ function revertSetGroups(newSvg,origSvg,ids,cfg){
 }
 
 /* ---------------- colour helpers ---------------- */
-const NAMED={black:"#000000",white:"#ffffff",red:"#ff0000",green:"#008000",blue:"#0000ff",yellow:"#ffff00",orange:"#ffa500",purple:"#800080",pink:"#ffc0cb",gray:"#808080",grey:"#808080",brown:"#a52a2a",cyan:"#00ffff",magenta:"#ff00ff",lime:"#00ff00",navy:"#000080",teal:"#008080",maroon:"#800000",olive:"#808000",silver:"#c0c0c0",gold:"#ffd700"};
+const NAMED={black:"#000000",white:"#ffffff",red:"#ff0000",green:"#008000",blue:"#0000ff",yellow:"#ffff00",orange:"#ffa500",purple:"#800080",pink:"#ffc0cb",gray:"#808080",grey:"#808080",brown:"#a52a2a",cyan:"#00ffff",magenta:"#ff00ff",lime:"#00ff00",navy:"#000080",teal:"#008080",maroon:"#800000",olive:"#808000",silver:"#c0c0c0",gold:"#ffd700",coral:"#ff7f50",peach:"#ffdab9",mint:"#98ff98",lavender:"#e6e6fa",turquoise:"#40e0d0",beige:"#f5f5dc",ivory:"#fffff0",cream:"#f7ead7",salmon:"#fa8072",charcoal:"#36454f",burgundy:"#800020",emerald:"#50c878",amber:"#ffbf00",bronze:"#cd7f32",khaki:"#f0e68c",violet:"#ee82ee",indigo:"#4b0082",crimson:"#dc143c"};
 /* v1.1.27 NATURAL-PROMPT RE-AUDIT: one shared natural-language intent parser.
    Negations EXCLUDE (a colour/element named after no/not/without/never is
    never applied), shade words (dark/light/deep/pale) map to real hex values,
@@ -3106,16 +3106,33 @@ function parseNaturalIntent(text){
   const t = " " + String(text || "").toLowerCase().replace(/[^a-z\s-]/g, " ") + " ";
   const excludedColors = [], excludedEls = [], shades = [], plain = [];
   let noBackground = false;
-  const negRe = /\b(?:no|not|without|never|avoid|exclude)\s+(?:any\s+)?(?:a\s+|an\s+|the\s+)?([a-z]+)(?:\s+([a-z]+))?/g;
+  /* v1.1.29: span-based negation. The old two-word regex failed compound
+     negations twice over: "no white or black background" excluded only white
+     (black then leaked back as a POSITIVE named colour) and chained
+     negations ("no green, no text") lost the second span because the first
+     match swallowed the next "no" as its second word. Now the whole span
+     up to the next comma is scanned: every colour named inside it is
+     excluded, "background" anywhere in the span sets noBackground, and
+     non-colour content words are collected as excluded elements. */
+  const negSpanRe = /\b(?:no|not|without|never|avoid|exclude)\b((?:(?!\b(?:no|not|without|never|avoid|exclude)\b)[^,]){0,48})/g;
   let m;
-  while ((m = negRe.exec(t))) {
-    const w1 = m[1], w2 = m[2] || "";
-    if (w1 === "background" || w2 === "background" || w1 === "bg") noBackground = true;
-    let colName = null;
-    if (NAMED[w1]) colName = w1; else if (NAMED[w2]) colName = w2;
-    if (colName) { if (!excludedColors.find(e => e.name === colName)) excludedColors.push({ name: colName, hex: NAMED[colName] }); }
-    else if (w1 && !/^(any|the|a|an)$/.test(w1)) excludedEls.push(w1);
-    if (w1 === "text" || w2 === "text") excludedEls.push("text");
+  while ((m = negSpanRe.exec(t))) {
+    const words = m[1].trim().split(/\s+/).filter(Boolean).slice(0, 6);
+    const els = [];
+    let afterEl = false, viaConnector = false;
+    for (const w of words) {
+      if (afterEl && !viaConnector && !/^(or|and)$/.test(w)) break; /* span reach ended at the first element */
+      if (/^(any|a|an|the|or|and|with|of|in|on)$/.test(w)) { if (afterEl && /^(or|and)$/.test(w)) viaConnector = true; continue; }
+      if (w === "background" || w === "bg") { noBackground = true; afterEl = false; continue; }
+      if (NAMED[w]) { if (!excludedColors.find(e => e.name === w)) excludedColors.push({ name: w, hex: NAMED[w] }); afterEl = false; continue; }
+      /* A content word ends the span's reach once an element has been
+         collected, unless a connector ("or"/"and") links the next element:
+         "no logos please, blue bird" must not exclude blue, while
+         "no text or logos" excludes both text and logos. */
+      if (afterEl && !viaConnector) break;
+      els.push(w); afterEl = true; viaConnector = false;
+    }
+    for (const e of els.slice(0, 2)) excludedEls.push(e);
   }
   const shadeRe = /\b(dark|deep|light|pale|soft)\s+([a-z]+)\b/g;
   while ((m = shadeRe.exec(t))) {
@@ -3126,6 +3143,7 @@ function parseNaturalIntent(text){
     if (new RegExp("\\b" + name + "\\b").test(t) && !excludedColors.find(e => e.name === name) && !shades.find(s => s.name === name))
       plain.push({ name, hex: NAMED[name] });
   }
+  plain.sort((a, b) => t.indexOf(a.name) - t.indexOf(b.name)); /* mention order, not dictionary order */
   const desc = { bold: /\bbold\b/.test(t), clean: /\bclean\b/.test(t), soft: /\bsoft\b/.test(t), crisp: /\bcrisp\b/.test(t) };
   return { excludedColors, excludedEls: [...new Set(excludedEls)], noBackground, shades, plain, desc };
 }
@@ -4201,7 +4219,8 @@ function designQuality(svgText,userPrompt,style){
   const errors=[];
   { const _qi=parseNaturalIntent(userPrompt); for(const ec of _qi.excludedColors){ if(colours.has(ec.hex)) errors.push("the colour "+ec.name+" ("+ec.hex+") was used even though the user explicitly excluded it — remove every trace of it"); } for(const sc of _qi.shades){ if(colours.has(NAMED[sc.name])&&!colours.has(sc.hex)) errors.push("the user asked for "+sc.phrase+" — use the shade "+sc.hex+", not the plain colour "+NAMED[sc.name]); } }
   if(filled&&closed/filled<0.9) errors.push("only "+Math.round(100*closed/filled)+"% of filled shapes are closed paths — close every filled shape with Z");
-  const cap=style==="silhouette"?2:(style==="vintage engraving"?1:(style==="duotone"?2:8));
+  let cap=style==="silhouette"?2:(style==="vintage engraving"?1:(style==="duotone"?2:8));
+  { const _ni2=parseNaturalIntent(userPrompt); const _named=new Set([..._ni2.plain.map(c=>c.hex),..._ni2.shades.map(c=>c.hex)]); if(_named.size>cap) cap=_named.size; /* user-named colours outrank the style cap */ }
   if(colours.size>cap) errors.push(colours.size+" distinct fill colours used — the limit for this style is "+cap);
   const an=analyzeArtwork(svgText);
   if(an&&an.bbox&&an.vb){ const cov=Math.max(an.bbox.w/an.vb[2],an.bbox.h/an.vb[3]);
@@ -4213,7 +4232,19 @@ function designQuality(svgText,userPrompt,style){
   return {ok:errors.length===0,errors,score:partScore,missing,shapes:shapes.length};
 }
 async function generateDesignSVG(promptText){
-  const effStyle=await resolveAutoStyle(promptText); state._effStyle=effStyle;
+  let effStyle=await resolveAutoStyle(promptText);
+  /* v1.1.29: when the style was AUTO-picked, a one-colour style (vintage
+     engraving) or two-colour silhouette must not silently override two or
+     more colours the user explicitly named ("vintage sailing ship, navy
+     and gold" used to be rejected 3x by the engraving colour cap). The
+     user's colours win; the style falls back to flat illustration. A style
+     the user picked MANUALLY in the selector is never overridden. */
+  if(state.style==="auto"&&(effStyle==="vintage engraving"||effStyle==="silhouette")){
+    const _ci=parseNaturalIntent(promptText);
+    const _nc=new Set([..._ci.plain.map(c=>c.hex),..._ci.shades.map(c=>c.hex)]);
+    if(_nc.size>=2){ effStyle="flat illustration"; var _an=document.getElementById("autoStyleNote"); if(_an){ _an.textContent="Style: Auto → Flat (your named colours outrank the one-colour style)"; _an.classList.remove("hidden"); } }
+  }
+  state._effStyle=effStyle;
   let effPal=activePaletteColors();
   if(effStyle==="duotone") effPal=effPal.slice(0,2);
   if(effStyle==="vintage engraving") effPal=[effPal.slice().sort((a,b)=>hexLum(a)-hexLum(b))[0]];
@@ -5148,7 +5179,8 @@ function themeSetIntent(theme){
   let color=null;
   if(intent.shades.length) color={phrase:intent.shades[0].phrase,hex:intent.shades[0].hex};
   else if(intent.plain.length) color={phrase:intent.plain[0].name,hex:intent.plain[0].hex};
-  return {style,bg,color,excludedColors:intent.excludedColors,noBg:intent.noBackground,items:parseSetItems(theme)};
+  const _allCols=[...intent.shades.map(c=>({phrase:c.phrase,hex:c.hex,_pos:t.indexOf(c.phrase)})),...intent.plain.map(c=>({phrase:c.name,hex:c.hex,_pos:t.indexOf(c.name)}))].filter(c=>c._pos>=0).sort((a,b)=>a._pos-b._pos).map(c=>({phrase:c.phrase,hex:c.hex}));
+  return {style,bg,color,colors:_allCols,excludedColors:intent.excludedColors,noBg:intent.noBackground,items:parseSetItems(theme)};
 }
 function sheetHasBackground(root,color){
   const vb=(root.getAttribute("viewBox")||"0 0 1000 1000").trim().split(/[\s,]+/).map(Number);
@@ -7212,7 +7244,15 @@ function parseSetPrompt(){
   /* v1.1.27: theme colour words, explicit item lists and negated
      backgrounds are applied too — and said out loud in the toast. */
   var _ni=themeSetIntent(theme);
-  if(_ni.color){
+  if(_ni.colors&&_ni.colors.length>=2){
+    /* v1.1.29: two colours named in the theme ("navy and coral") mean a
+       DUOTONE set using both — the old code collapsed them to Solid in the
+       first colour only and the second colour silently vanished. */
+    state.setColorMode="duotone"; state.setDuoA=_ni.colors[0].hex; state.setDuoB=_ni.colors[1].hex;
+    $$("#setColorSeg button").forEach(function(b){ b.classList.toggle("on",b.dataset.cmode==="duotone"); });
+    renderSetColorUI(); applied.push("duotone colours: "+_ni.colors[0].phrase+" "+_ni.colors[0].hex+" + "+_ni.colors[1].phrase+" "+_ni.colors[1].hex);
+  }
+  else if(_ni.color){
     state.setColorMode="solid"; state.setSolid=_ni.color.hex;
     $$("#setColorSeg button").forEach(function(b){ b.classList.toggle("on",b.dataset.cmode==="solid"); });
     renderSetColorUI(); applied.push("colour: "+_ni.color.phrase+" "+_ni.color.hex);
