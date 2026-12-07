@@ -1403,6 +1403,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
             <div class="hint">Item names drawn as outlined paths under each cell — stock-safe, still 100% editable.</div>
           </div>
           <button class="btn primary block" id="btnSetGenerate" style="margin-top:18px"><span class="spin"></span><span id="setBtnTxt">▤&nbsp; Generate Set</span></button>
+          <button class="btn block hidden" id="btnSetCancel" style="margin-top:10px">Cancel generation</button>
           <div class="creditline" id="creditLineSets" style="margin-top:10px"></div>
           <div class="statusline" id="setStatus" style="margin-top:6px"></div>
           <div class="hint soldhint" id="soldHintSets" style="margin-top:4px"></div>
@@ -1655,7 +1656,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
         <div class="statusline" id="setStatus"></div>
         <div class="statusline" id="setKeyStatus" style="margin-top:2px">No API key</div>
       </div>
-      <div class="sig">VectorForge v1.1.27</div>
+      <div class="sig">VectorForge v1.1.28</div>
     </div>
   </section>
 </main>
@@ -2895,7 +2896,7 @@ if(typeof define === 'function' && define.amd){
 <script>
 "use strict";
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const APP_VERSION="1.1.24";
+const APP_VERSION="1.1.28";
 const state={
   key:"", models:[], model:"", style:"auto", ratio:"1:1",
   palette:null, customColors:["#e9b44c","#2ec4b6","#e63946","#f1fa8c","#22223b"],
@@ -5622,7 +5623,231 @@ function composeSetExtras(svgStr,cfg,{panel,labels,name}){
   }
   return new XMLSerializer().serializeToString(root);
 }
+/* ================= v1.1.28: progressive, hang-proof set generation =================
+   Every item is its own request with a hard timeout and ONE retry on a
+   fallback model. Each finished item is drawn immediately; a failed item
+   becomes an honestly-marked code-drawn fallback. The set ALWAYS completes
+   or is cancelled by the user — it can never spin forever. */
+function vfSetTimeoutMs(){ var n=Number(window.__VF_ICON_TIMEOUT_MS||25000); return isFinite(n)?Math.max(50,Math.min(60000,n)):25000; }
+function vfSetModels(){ var c=modelChain(); var first=c[0]||"gemini-3.1-flash-lite"; var second=c.find(function(m){ return m!==first; })||MODEL_PREF.find(function(m){ return m!==first; })||first; return [first,second]; }
+async function vfSetFetch(prompt,model,gen){
+  if(gen.cancelled) throw new Error("Cancelled");
+  var key=getKey(); if(!key) throw new Error("NO_KEY");
+  var ctl=new AbortController(); gen.controllers.add(ctl);
+  var to=setTimeout(function(){ ctl.abort(); },vfSetTimeoutMs());
+  try{
+    var body={contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:0.55,maxOutputTokens:8192}};
+    var r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent?key="+encodeURIComponent(key),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:ctl.signal});
+    if(!r.ok){ var err=new Error("HTTP "+r.status); err.status=r.status; throw err; }
+    var j=await r.json();
+    var txt=((j.candidates||[])[0]||{}).content&&((j.candidates||[])[0].content.parts||[]).map(function(p){ return p.text||""; }).join("")||"";
+    if(!txt) throw new Error("Empty response");
+    return txt;
+  } finally { clearTimeout(to); gen.controllers.delete(ctl); }
+}
+async function vfSetCall(prompt,gen){
+  var pair=vfSetModels();
+  try{ return await vfSetFetch(prompt,pair[0],gen); }
+  catch(e){ if(gen.cancelled) throw new Error("Cancelled"); return await vfSetFetch(prompt,pair[1],gen); }
+}
+var VF_ICON_BANKS=[
+  [/business|office|work|corporate|company/,["briefcase","bar chart","target","calendar","envelope","telephone","gear","user profile","clock","document","handshake","light bulb","calculator","presentation board","laptop","id badge"]],
+  [/coffee|cafe|bakery|food|restaurant|kitchen/,["coffee cup","croissant","donut","cake slice","teapot","chef hat","spoon and fork","cupcake","bread loaf","coffee bean","pizza slice","ice cream cone"]],
+  [/tech|computer|software|digital|internet|web/,["laptop","smartphone","gear","cloud","shield lock","wifi signal","monitor","keyboard","mouse","database","code brackets","headphones"]],
+  [/nature|garden|plant|leaf|flower|eco|green/,["leaf","flower","tree","sun","water drop","seedling","butterfly","bee","mountain","cloud","recycling symbol","mushroom"]],
+  [/travel|tour|holiday|vacation|trip/,["airplane","suitcase","map pin","compass","camera","passport","hotel building","sunglasses","beach umbrella","train","bus","ship anchor"]],
+  [/health|medical|doctor|hospital|care/,["heart with pulse","stethoscope","first aid cross","pill bottle","syringe","thermometer","bandage","tooth","ambulance","microscope","clipboard checklist","apple"]],
+  [/school|education|learn|study|book/,["open book","pencil","graduation cap","backpack","globe","calculator","ruler","light bulb","certificate","apple","microscope","paint palette"]],
+  [/shop|store|commerce|sale|retail/,["shopping cart","shopping bag","price tag","credit card","gift box","store front","barcode","wallet","delivery truck","percent badge","cash register","hanger"]],
+  [/music|audio|sound|band/,["music note","headphones","microphone","guitar","speaker","vinyl record","drum","radio","trumpet","piano keys","earbuds","playlist"]],
+  [/animal|pet|dog|cat|wildlife/,["dog","cat","bird","fish","rabbit","owl","elephant","lion","butterfly","paw print","turtle","horse"]],
+  [/sport|fitness|gym|exercise/,["trophy","football","basketball","tennis racket","dumbbell","stopwatch","medal","running shoe","bicycle","whistle","target","boxing glove"]],
+  [/home|house|household|furniture/,["house","sofa","lamp","bed","key","door","chair","table","washing machine","broom","plant pot","picture frame"]],
+  [/money|finance|bank|payment/,["dollar coin","wallet","piggy bank","credit card","bar chart","calculator","bank building","money bag","receipt","safe","percent badge","handshake"]]
+];
+function vfFallbackItems(theme,count){
+  var t=" "+String(theme||"").toLowerCase()+" ", picked=[];
+  for(var b=0;b<VF_ICON_BANKS.length;b++){ if(VF_ICON_BANKS[b][0].test(t)){ for(var k=0;k<VF_ICON_BANKS[b][1].length;k++) if(picked.indexOf(VF_ICON_BANKS[b][1][k])<0) picked.push(VF_ICON_BANKS[b][1][k]); } }
+  var generic=["star","heart","shield","check mark","arrow right","diamond","flag","bookmark","sparkle","circle badge","sun","moon"];
+  for(var g=0;g<generic.length;g++) if(picked.indexOf(generic[g])<0) picked.push(generic[g]);
+  var subj=String(theme||"symbol").toLowerCase().replace(/\b(icon|icons|set|sets|of|the|a|an|filled|line|solid|duotone|evergreen|colou?rful|style|pack|items?|white|black|background|no)\b/g," ").replace(/\d+/g," ").replace(/\s+/g," ").trim()||"symbol";
+  while(picked.length<count) picked.push(subj+" symbol "+(picked.length+1));
+  return picked.slice(0,count);
+}
+async function vfPlanItems(kind,theme,count,gen){
+  if(kind==="characters") return CHARACTER_POSES.slice(0,count);
+  if(kind==="ornaments") return ORNAMENT_ITEMS.slice(0,count);
+  if(state._setItems&&state._setItems.length>=2){ var ex=state._setItems.slice(0,count); var fb=vfFallbackItems(theme,count); while(ex.length<count) ex.push(fb[ex.length]); return ex; }
+  try{
+    var prompt="List exactly "+count+" DIFFERENT, instantly recognisable icon subjects for this theme, as a JSON array of short strings only — no other text. Theme: "+theme;
+    var txt=await vfSetCall(prompt,gen);
+    var m=String(txt).match(/\[[\s\S]*\]/); if(!m) throw new Error("no list");
+    var arr=JSON.parse(m[0]).map(function(x){ return String(x||"").trim(); }).filter(Boolean);
+    var uniq=[]; arr.forEach(function(x){ if(uniq.indexOf(x)<0) uniq.push(x); });
+    var fill=vfFallbackItems(theme,count); for(var i=0;uniq.length<count&&i<fill.length;i++) if(uniq.indexOf(fill[i])<0) uniq.push(fill[i]);
+    if(uniq.length>=2) return uniq.slice(0,count);
+  }catch(e){ if(gen.cancelled) throw new Error("Cancelled"); }
+  return vfFallbackItems(theme,count);
+}
+function vfOnePrompt(kind,theme,item,index,cfg,intent){
+  var id=SET_PREFIX[kind]+String(index+1).padStart(2,"0")+"-"+slugify(item);
+  var styleRules;
+  if(kind==="characters") styleRules="STYLE: filled flat character illustration, no strokes (or minimal same-colour detail lines). Character description locked to the theme in every pose. Pose/action to draw: "+item+".";
+  else if(cfg.style==="line") styleRules="STYLE: line icon — stroked paths ONLY: stroke colour per the colour rule, stroke-width EXACTLY 56 on every path, fill=\"none\", stroke-linecap=\"round\", stroke-linejoin=\"round\". Small accent details may be filled shapes in the accent colour (duotone only).";
+  else styleRules="STYLE: filled flat icon — flat filled shapes ONLY, no strokes. Build the icon from 2–6 solid shapes and cut inner details as pure-white #FFFFFF NEGATIVE-SPACE shapes laid on top of the silhouette. Every silhouette is ONE simple closed outline per path — never nest a second subpath inside a path to fake a seam or hole. A plain square, rectangle or blob is NOT a finished icon: show the features that make the subject instantly recognisable. No 3D offsets, no duplicate shadow copy, no dashed rings, no loose dots. Attach every detail to the icon's body.";
+  var colour=(kind==="characters")?"COLOUR RULE: use one consistent flat colour palette for the same character in every pose.":setColourSpecText();
+  return "You are an expert vector illustrator producing ONE item of a premium stock design set. Output ONLY raw SVG code — no markdown, no explanation.\n\nCANVAS: <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1000 1000\"> containing exactly ONE <g id=\""+id+"\"> group. Draw the item CENTRED, inside the middle 640×640 of the canvas, nothing outside that one symbol.\n\nITEM: "+item+"\nTHEME / CONTEXT: "+theme+"\n"+styleRules+"\n"+colour+"\n\nSTRICT SVG RULES: use ONLY <path>, <circle>, <ellipse>, <rect>, <polygon> inside the one group. NEVER use text, image, use, gradients, filters, masks, clip paths, scripts, styles or external references. Flat solid colours only, fill=\"#RRGGBB\" on EVERY path. Every filled shape is a CLOSED path (ends with Z), smooth beziers, few anchor points, no stray fragments."+((intent&&intent.bg)?" Draw NO background rectangle — the tool adds it behind the finished sheet.":" Transparent background — NO background rectangle.");
+}
+function vfProcessOne(txt,kind,id,cfg,cellX,cellY){
+  var v=validateRawSVG(txt); if(!v.ok) throw new Error(v.errors.join("; "));
+  var pre=processSVG(v.svgText,{outlineStrokes:false}); if(!pre.ok) throw new Error(pre.error);
+  var doc=new DOMParser().parseFromString(pre.svg,"image/svg+xml");
+  var root=doc.querySelector("svg"); if(!root) throw new Error("No svg root");
+  var NS="http://www.w3.org/2000/svg";
+  var tg=doc.createElementNS(NS,"g"); tg.setAttribute("id",id);
+  var paths=[...root.querySelectorAll("path")]; paths.forEach(function(p){ tg.appendChild(p); });
+  if(!tg.querySelectorAll("path").length) throw new Error("No paths in response");
+  var vb=(root.getAttribute("viewBox")||"0 0 1000 1000").trim().split(/[\s,]+/).map(Number);
+  if(vb.length===4&&vb[2]&&Math.abs(vb[2]-1000)>1){ var kk=1000/vb[2]; tg.querySelectorAll("path").forEach(function(p){ p.setAttribute("d",serializePath(transformSegs(parsePath(p.getAttribute("d")||""),kk,-vb[0]*kk,-vb[1]*kk))); }); }
+  var tsvg=doc.createElementNS(NS,"svg"); tsvg.setAttribute("viewBox","0 0 1000 1000"); tsvg.setAttribute("xmlns",NS); tsvg.appendChild(tg);
+  var miniCfg={kind:kind,count:1,cols:1,rows:1,style:cfg.style};
+  var iso=refitSetItems(new XMLSerializer().serializeToString(tsvg),miniCfg);
+  if(iso.broken&&iso.broken.length) throw new Error("item fell apart in cleanup");
+  var fin=processSVG(iso.svg); if(!fin.ok) throw new Error(fin.error);
+  var finalSvg=(kind==="icons")?lockSetItems(fin.svg,miniCfg).svg:fin.svg;
+  var fdoc=new DOMParser().parseFromString(finalSvg,"image/svg+xml");
+  var g=fdoc.querySelector("g"); if(!g) throw new Error("No group after processing");
+  g.setAttribute("id",id);
+  if(cellX||cellY) g.querySelectorAll("path").forEach(function(p){ p.setAttribute("d",serializePath(transformSegs(parsePath(p.getAttribute("d")||""),1,cellX,cellY))); });
+  return new XMLSerializer().serializeToString(g);
+}
+function vfFallbackGroup(kind,item,index,cfg,cellX,cellY){
+  var id=SET_PREFIX[kind]+String(index+1).padStart(2,"0")+"-"+slugify(item)+"-fallback";
+  var primary=cfg.primary||"#16324f";
+  var doc=new DOMParser().parseFromString("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1000 1000\"></svg>","image/svg+xml");
+  var root=doc.querySelector("svg"); var NS="http://www.w3.org/2000/svg";
+  var g=doc.createElementNS(NS,"g"); g.setAttribute("id",id); g.setAttribute("data-fallback","true"); g.setAttribute("data-subject",item);
+  function addPath(d,fill){ var p=doc.createElementNS(NS,"path"); p.setAttribute("d",d); p.setAttribute("fill",fill); g.appendChild(p); }
+  addPath("M304 190 H696 Q750 190 750 244 V566 Q750 620 696 620 H304 Q250 620 250 566 V244 Q250 190 304 190 Z",primary);
+  addPath("M334 220 H666 Q720 220 720 274 V536 Q720 590 666 590 H334 Q280 590 280 536 V274 Q280 220 334 220 Z","#ffffff");
+  addPath("M460 330 A40 40 0 1 0 540 330 A40 40 0 1 0 460 330 Z",primary);
+  addPath("M474 396 H526 V496 A26 26 0 0 1 474 496 Z",primary);
+  root.appendChild(g);
+  try{ placeTextPaths(doc,g,String(item).slice(0,42),500,742,560,primary); }catch(e){}
+  if(cellX||cellY) g.querySelectorAll("path").forEach(function(p){ p.setAttribute("d",serializePath(transformSegs(parsePath(p.getAttribute("d")||""),1,cellX,cellY))); });
+  return new XMLSerializer().serializeToString(g);
+}
+function vfRenderProgress(cells,cfg){
+  var W=cfg.cols*1000,H=cfg.rows*1000,parts=[];
+  parts.push("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 "+W+" "+H+"\">");
+  if(cfg.bg) parts.push("<rect x=\"0\" y=\"0\" width=\""+W+"\" height=\""+H+"\" fill=\""+cfg.bg+"\"/>");
+  cells.forEach(function(cell,i){
+    if(cell&&cell.group){ parts.push(cell.group); return; }
+    var x=(i%cfg.cols)*1000,y=Math.floor(i/cfg.cols)*1000,cx=x+500,cy=y+500;
+    parts.push("<g><rect x=\""+(x+120)+"\" y=\""+(y+120)+"\" width=\"760\" height=\"760\" rx=\"36\" fill=\"#14161d\" stroke=\"#5b6472\" stroke-width=\"6\" stroke-dasharray=\"26 20\"/><path class=\"vfPendingSpin\" d=\"M "+cx+" "+(cy-92)+" A 92 92 0 1 1 "+(cx+65)+" "+(cy+65)+"\" fill=\"none\" stroke=\""+(cfg.primary||"#e9b44c")+"\" stroke-width=\"34\" stroke-linecap=\"round\"/></g>");
+  });
+  parts.push("</svg>");
+  var empty=$("#stageEmpty"); if(empty) empty.classList.add("hidden");
+  var split=$("#stageSplit"); if(split) split.classList.add("hidden");
+  var holder=$("#stageHolder"); holder.classList.remove("hidden"); holder.innerHTML=parts.join("");
+}
 async function onGenerateSet(){
+  if(state.busy) return;
+  var kind=state.setKind;
+  var theme=$("#setTheme").value.trim();
+  if(!theme){ setStatus("#setStatus","Write a theme first.","err"); $("#setTheme").focus(); return; }
+  if(!getKey()){ setStatus("#setStatus","No Gemini key found. API key is set once in Jasim Studio.","err"); return; }
+  if(creditsLeft()<1){ setStatus("#setStatus",creditBlockMsg(),"err"); return; }
+  var count=state.setCount, layout=SET_LAYOUTS[kind][count], cols=layout[0], rows=layout[1];
+  var intent=themeSetIntent(theme);
+  var effStyle=kind==="characters"?"filled":(intent.style||state.setStyle);
+  var cfg={kind:kind,count:count,cols:cols,rows:rows,style:effStyle,reqStyle:effStyle,styleFromTheme:!!intent.style,bg:intent.bg,colorMode:state.setColorMode,allowed:setColourAllowed(),primary:setColourPrimary()};
+  if(cfg.bg&&cfg.primary&&(normColor(cfg.primary)===normColor(cfg.bg)||Math.abs(hexLum(normColor(cfg.primary))-hexLum(normColor(cfg.bg)))<0.10)){
+    var _newBg=hexLum(normColor(cfg.primary))>0.5?"#16324f":"#ffffff";
+    cfg.contrastNote="Contrast guard: "+cfg.primary+" icons on a "+cfg.bg+" background would be invisible — background switched to "+_newBg+" so the icons can be seen.";
+    cfg.bg=_newBg; intent.bg=_newBg; toast(cfg.contrastNote);
+  }
+  var gen={id:(state._setGenId=(state._setGenId||0)+1),cancelled:false,controllers:new Set()};
+  state._setGen=gen;
+  setBusy("#btnSetGenerate",true); $("#setBtnTxt").textContent="Generating set…";
+  var cancelBtn=$("#btnSetCancel"); if(cancelBtn){ cancelBtn.classList.remove("hidden"); cancelBtn.disabled=false; }
+  setStatus("#setStatus","0 of "+count+" drawn — choosing the items…");
+  var cells=[], fallbackNames=[], doneCount=0;
+  try{
+    var items=await vfPlanItems(kind,theme,count,gen);
+    if(gen.cancelled) throw new Error("Cancelled");
+    cells=items.map(function(){ return null; });
+    vfRenderProgress(cells,cfg);
+    setStatus("#setStatus","0 of "+count+" drawn — drawing…");
+    var nextIdx=0;
+    var conc=Math.max(1,Math.min(4,Number(window.__VF_ICON_CONCURRENCY||3)||3));
+    async function worker(){
+      while(!gen.cancelled){
+        var i=nextIdx++; if(i>=items.length) return;
+        var item=items[i], cellX=(i%cols)*1000, cellY=Math.floor(i/cols)*1000;
+        var id=SET_PREFIX[kind]+String(i+1).padStart(2,"0")+"-"+slugify(item);
+        var group=null;
+        try{
+          var txt=await vfSetCall(vfOnePrompt(kind,theme,item,i,cfg,intent),gen);
+          if(gen.cancelled) return;
+          group=vfProcessOne(txt,kind,id,cfg,cellX,cellY);
+        }catch(e){
+          if(gen.cancelled) return;
+          group=vfFallbackGroup(kind,item,i,cfg,cellX,cellY);
+          fallbackNames.push(item);
+        }
+        cells[i]={group:group};
+        doneCount++;
+        vfRenderProgress(cells,cfg);
+        setStatus("#setStatus",doneCount+" of "+count+" drawn"+(fallbackNames.length?(" · "+fallbackNames.length+" fallback placeholder"+(fallbackNames.length>1?"s":"")+" so far (model failed for: "+fallbackNames.join(", ")+")"):"")+"…");
+      }
+    }
+    var workers=[]; for(var wI=0;wI<Math.min(conc,items.length);wI++) workers.push(worker());
+    await Promise.all(workers);
+    if(gen.cancelled) throw new Error("Cancelled");
+    var finalSvg="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 "+(cols*1000)+" "+(rows*1000)+"\">"+cells.map(function(c){ return c.group; }).join("")+"</svg>";
+    var pr=processSVG(finalSvg,{preserve:true}); if(pr.ok) finalSvg=pr.svg;
+    var finalStats=pr.ok?pr.stats:{};
+    if(intent.bg) finalSvg=addSheetBackground(finalSvg,intent.bg);
+    var wantPanel=$("#setPanelTgl").checked, wantLabels=$("#setLabelsTgl").checked;
+    if(wantPanel||wantLabels){
+      try{
+        var composed=composeSetExtras(finalSvg,cfg,{panel:wantPanel,labels:wantLabels,name:theme});
+        var cp=processSVG(composed,{preserve:true});
+        if(cp.ok){ finalSvg=cp.svg; finalStats=cp.stats; if(intent.bg) finalSvg=addSheetBackground(finalSvg,intent.bg); }
+      }catch(e){}
+    }
+    var ana=analyzeSet(finalSvg,cfg);
+    var checks=[ana.checks.count,ana.checks.nonempty,ana.checks.colour,ana.checks.cells,ana.checks.isolation,ana.checks.sizing,ana.checks.substance,ana.checks.background].filter(Boolean);
+    checks.push({label:"Set: progressive generation completed — every cell filled",pass:true,val:doneCount+" of "+count+" drawn"});
+    if(fallbackNames.length) checks.push({label:"Set: fallback placeholders used (the model failed for these items — redraw or refine them)",pass:false,val:fallbackNames.join(", ")});
+    useCredit();
+    setCurrent({svg:finalSvg,stats:finalStats,source:kind,title:"",keywords:null,subject:theme,
+      setInfo:{kind:kind,count:count,cols:cols,rows:rows,colorMode:cfg.colorMode,style:cfg.style,checks:checks,items:ana.items.map(function(it){ return {id:it.id,paths:it.paths,fills:it.fills}; })}});
+    var passed=checks.filter(function(ch){ return ch.pass; }).length;
+    var msg="Set created — "+doneCount+" of "+count+" drawn · "+passed+"/"+checks.length+" set checks pass.";
+    if(fallbackNames.length) msg+=" Fallback placeholders (model failed): "+fallbackNames.join(", ")+".";
+    if(cfg.contrastNote) msg+=" "+cfg.contrastNote;
+    msg+=" Generating title & keywords…";
+    setStatus("#setStatus",msg,passed===checks.length?"ok":"");
+    finishWithMetadata(theme+" — "+(kind==="icons"?"icon set":kind==="characters"?"character pose set":"ornament pack")+" of "+count+", "+cfg.style+" style, "+cfg.colorMode+" colour mode, flat vector, consistent style");
+  }catch(e){
+    if(gen.cancelled||(e&&e.message==="Cancelled")){
+      setStatus("#setStatus","Generation cancelled — no partial set was delivered.","err");
+      if(state.current) showCurrent();
+      else { var h=$("#stageHolder"); if(h) h.innerHTML=""; var em=$("#stageEmpty"); if(em) em.classList.remove("hidden"); }
+    } else {
+      setStatus("#setStatus","Set generation failed: "+(e&&e.message?e.message:e),"err");
+    }
+  }finally{
+    if(cancelBtn) cancelBtn.classList.add("hidden");
+    setBusy("#btnSetGenerate",false); $("#setBtnTxt").innerHTML="▤&nbsp; Generate Set";
+    if(state._setGen===gen) state._setGen=null;
+  }
+}
+(function(){ var b=document.getElementById("btnSetCancel"); if(b) b.addEventListener("click",function(){ var g=state._setGen; if(g){ g.cancelled=true; g.controllers.forEach(function(c){ try{ c.abort(); }catch(e){} }); setStatus("#setStatus","Cancelling…"); } }); })();
+
+async function onGenerateSetLegacy(){
   if(state.busy) return;
   const kind=state.setKind;
   const theme=$("#setTheme").value.trim();
@@ -9216,6 +9441,54 @@ html.mobi #btnExportTop,html.mobi #btnStickerTop{display:none}
   function scan(r){ (r||document).querySelectorAll('input[type="color"]').forEach(addHex); }
   new MutationObserver(function(ms){ ms.forEach(function(m){ m.addedNodes.forEach(function(n){ if(n.nodeType===1){ if(n.matches&&n.matches('input[type="color"]')) addHex(n); scan(n); } }); }); }).observe(document.documentElement,{childList:true,subtree:true});
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',function(){scan(document);}); else scan(document);
+})();
+</script>
+<style id="vf-lock-style">
+html.vf-locked #tabBar, html.vf-locked #viewSeg, html.vf-locked #keyPill, html.vf-locked #headActive,
+html.vf-locked #sheetSettings, html.vf-locked #sheetGuide, html.vf-locked #sheetLibrary,
+html.vf-locked #libSummaryCard, html.vf-locked #mMenuBtn { display:none !important; }
+.vfPendingSpin{ transform-box:fill-box; transform-origin:center; animation:vfPendingSpin 1s linear infinite; }
+@keyframes vfPendingSpin{ to{ transform:rotate(360deg); } }
+#vfModeNote{ margin:10px 14px 0; padding:9px 12px; border:1px solid rgba(233,180,76,.35); border-radius:9px;
+  background:rgba(233,180,76,.07); color:inherit; font-size:14px; line-height:1.5; }
+</style>
+<script id="vf-mode-lock">
+/* v1.1.28 ONE TOOL PER PAGE: the Studio opens each Vector tool on its own —
+   ?mode=text|image|icons|pattern locks this page to that single tool. The
+   mode-tab bar, the Auto/Desktop/Mobile toggle and the internal Settings /
+   key UI are hidden; the shared Studio key is still read from localStorage
+   exactly as before. No mode parameter = Text to Vector, locked the same
+   way, with a plain-text note naming the other Studio tools. */
+(function(){
+  var MODES={
+    text:{tab:"create",name:"Text to Vector",sub:"Text → Stock-Ready Vector"},
+    image:{tab:"trace",name:"Image to Vector",sub:"Image → Stock-Ready Vector"},
+    icons:{tab:"sets",name:"Icon Generator",sub:"Icon Sets → Stock-Ready Vector"},
+    pattern:{tab:"pattern",name:"Seamless Pattern",sub:"Pattern → Stock-Ready Vector"}
+  };
+  var raw=new URLSearchParams(location.search).get("mode");
+  var hadParam=!!(raw&&MODES[raw]);
+  var mode=hadParam?raw:"text";
+  var info=MODES[mode];
+  document.documentElement.classList.add("vf-locked","vf-lock-"+mode);
+  function apply(){
+    if(typeof switchTab==="function"){ try{ switchTab(info.tab); }catch(e){} }
+    ["tabBar","viewSeg","keyPill","headActive","sheetSettings","sheetGuide","sheetLibrary","libSummaryCard"].forEach(function(id){
+      var n=document.getElementById(id); if(n) n.style.display="none";
+    });
+    var h1=document.querySelector("header .logo h1");
+    if(h1) h1.innerHTML=info.name.replace(/ (Vector|Generator|Pattern)$/," <b>$1</b>")+"<small>"+info.sub+"</small>";
+    document.title=info.name+" — CraftGrid Studio";
+    var em=document.querySelector("#stageEmpty div:not(.big)");
+    if(em) em.textContent={text:"Describe it on the left — then check the quality panel below before exporting.",image:"Drop or pick an image on the left — then check the quality panel below before exporting.",icons:"Write a theme on the left — every icon is drawn one by one on this sheet.",pattern:"Write a theme on the left — the tile preview proves the seamless repeat."}[mode];
+    if(!hadParam&&!document.getElementById("vfModeNote")){
+      var note=document.createElement("div"); note.id="vfModeNote";
+      note.textContent="This page is Text to Vector only. The other Vector tools live in CraftGrid Studio: Image to Vector · Icon Generator · Seamless Pattern — open them from the Studio sidebar.";
+      var main=document.querySelector("main"); if(main) main.parentNode.insertBefore(note,main);
+    }
+  }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",apply); else apply();
+  setTimeout(apply,350); setTimeout(apply,1200);
 })();
 </script>
 </body>
