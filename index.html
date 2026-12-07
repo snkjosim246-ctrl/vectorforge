@@ -3067,6 +3067,76 @@ function revertSetGroups(newSvg,origSvg,ids,cfg){
 
 /* ---------------- colour helpers ---------------- */
 const NAMED={black:"#000000",white:"#ffffff",red:"#ff0000",green:"#008000",blue:"#0000ff",yellow:"#ffff00",orange:"#ffa500",purple:"#800080",pink:"#ffc0cb",gray:"#808080",grey:"#808080",brown:"#a52a2a",cyan:"#00ffff",magenta:"#ff00ff",lime:"#00ff00",navy:"#000080",teal:"#008080",maroon:"#800000",olive:"#808000",silver:"#c0c0c0",gold:"#ffd700"};
+/* v1.1.27 NATURAL-PROMPT RE-AUDIT: one shared natural-language intent parser.
+   Negations EXCLUDE (a colour/element named after no/not/without/never is
+   never applied), shade words (dark/light/deep/pale) map to real hex values,
+   and everyday descriptors (bold/clean/soft/crisp) are recognised. Before
+   this, "no white" still mandated white via the EXACT HEX line, "dark blue"
+   produced pure #0000ff, and "no white background" FORCED a white sheet. */
+function shadeHexVF(hex, word){
+  const n = parseInt(hex.slice(1), 16);
+  let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  const mix = (c, target, f) => Math.round(c + (target - c) * f);
+  if (word === "dark") { r = mix(r, 0, .48); g = mix(g, 0, .48); b = mix(b, 0, .48); }
+  else if (word === "deep") { r = mix(r, 0, .62); g = mix(g, 0, .62); b = mix(b, 0, .62); }
+  else if (word === "light") { r = mix(r, 255, .45); g = mix(g, 255, .45); b = mix(b, 255, .45); }
+  else if (word === "pale") { r = mix(r, 255, .68); g = mix(g, 255, .68); b = mix(b, 255, .68); }
+  else if (word === "soft") { r = mix(r, 255, .22); g = mix(g, 255, .22); b = mix(b, 255, .22); }
+  const hx = c => Math.max(0, Math.min(255, c)).toString(16).padStart(2, "0");
+  return "#" + hx(r) + hx(g) + hx(b);
+}
+const VF_SHADE_WORDS = ["dark", "deep", "light", "pale", "soft"];
+function parseNaturalIntent(text){
+  const t = " " + String(text || "").toLowerCase().replace(/[^a-z\s-]/g, " ") + " ";
+  const excludedColors = [], excludedEls = [], shades = [], plain = [];
+  let noBackground = false;
+  const negRe = /\b(?:no|not|without|never|avoid|exclude)\s+(?:any\s+)?(?:a\s+|an\s+|the\s+)?([a-z]+)(?:\s+([a-z]+))?/g;
+  let m;
+  while ((m = negRe.exec(t))) {
+    const w1 = m[1], w2 = m[2] || "";
+    if (w1 === "background" || w2 === "background" || w1 === "bg") noBackground = true;
+    let colName = null;
+    if (NAMED[w1]) colName = w1; else if (NAMED[w2]) colName = w2;
+    if (colName) { if (!excludedColors.find(e => e.name === colName)) excludedColors.push({ name: colName, hex: NAMED[colName] }); }
+    else if (w1 && !/^(any|the|a|an)$/.test(w1)) excludedEls.push(w1);
+    if (w1 === "text" || w2 === "text") excludedEls.push("text");
+  }
+  const shadeRe = /\b(dark|deep|light|pale|soft)\s+([a-z]+)\b/g;
+  while ((m = shadeRe.exec(t))) {
+    if (NAMED[m[2]] && !excludedColors.find(e => e.name === m[2]) && !shades.find(s => s.name === m[2]))
+      shades.push({ phrase: m[1] + " " + m[2], name: m[2], hex: shadeHexVF(NAMED[m[2]], m[1]) });
+  }
+  for (const name of Object.keys(NAMED)) {
+    if (new RegExp("\\b" + name + "\\b").test(t) && !excludedColors.find(e => e.name === name) && !shades.find(s => s.name === name))
+      plain.push({ name, hex: NAMED[name] });
+  }
+  const desc = { bold: /\bbold\b/.test(t), clean: /\bclean\b/.test(t), soft: /\bsoft\b/.test(t), crisp: /\bcrisp\b/.test(t) };
+  return { excludedColors, excludedEls: [...new Set(excludedEls)], noBackground, shades, plain, desc };
+}
+/* Explicit icon/item lists in a set theme: "icons of a cat, a dog and a
+   bird", "icons — knife, fork, spoon —", trailing "icons sun cloud rain".
+   Returns [] when the theme names no concrete list. */
+function parseSetItems(theme){
+  const raw = String(theme || "");
+  let listStr = null, m;
+  m = raw.match(/icons?\s+of\s+(.+)/i); if (m) listStr = m[1];
+  if (!listStr) { m = raw.match(/[—:]\s*(.+?)\s*(?:—|$)/); if (m && /,/.test(m[1])) listStr = m[1]; }
+  if (!listStr) { m = raw.match(/\bicons\s+((?:[a-z]{3,}\s+){2,}[a-z]{3,})\s*$/i); if (m) listStr = m[1].trim().split(/\s+/).join(", "); }
+  if (!listStr) return [];
+  listStr = listStr.split(/\s+(?:in|with|on|without)\s+/i)[0];
+  const rawParts = [];
+  for (const cp of listStr.split(",")) for (const ap of cp.split(/\band\b/)) rawParts.push(ap);
+  const out = [], seen = {};
+  for (let p of rawParts) {
+    p = p.trim().toLowerCase().replace(/^(a|an|the)\s+/, "").replace(/\s+only$/, "").replace(/^(a|an|the)\s+/, "").trim();
+    if (!p || p.length > 20) continue;
+    if (/\b(colour|color|style|background|look)\b/.test(p)) continue;
+    if (Object.keys(NAMED).some(n => new RegExp("\\b" + n + "\\b").test(p))) continue;
+    if (/^(dark|light|soft|bold|clean|crisp|simple|weather|office|kitchen)$/.test(p)) continue;
+    if (!seen[p]) { seen[p] = 1; out.push(p); }
+  }
+  return out.length >= 2 ? out.slice(0, 24) : [];
+}
 function normColor(v){
   if(!v) return null; v=String(v).trim().toLowerCase();
   if(v==="none"||v==="transparent") return "none";
@@ -4042,7 +4112,12 @@ function aspectLabel(w,h){ if(!w||!h) return "—"; for(const k in RATIO_PRESETS
 function buildSVGPrompt(userPrompt,style,palette){
   const palTxt=style==="silhouette" ? "the silhouette body in ONE solid colour (#14161c), plus pure white (#FFFFFF) reserved ONLY for negative-space cut-out details (rule 8)" : (style==="vintage engraving" ? "a single ink colour ("+palette[0]+") — tones come ONLY from hatching density, never from a second colour" : palette.join(", "));
   const [RW,RH]=ratioDims(state.ratio); const orient=RW>RH?"landscape":(RW<RH?"portrait":"square");
-  const namedHex=(style==="silhouette"||style==="vintage engraving")?"":Object.keys(NAMED).filter(n=>new RegExp("\\b"+n+"\\b","i").test(userPrompt)).map(n=>n+" = "+NAMED[n]).join(", ");
+  const _intent=parseNaturalIntent(userPrompt);
+  const namedHex=(style==="silhouette"||style==="vintage engraving")?"":_intent.plain.map(c=>c.name+" = "+c.hex).join(", ");
+  const shadeHexLine=_intent.shades.map(c=>c.phrase+" = "+c.hex).join(", ");
+  const exclHexLine=_intent.excludedColors.map(c=>c.name+" = "+c.hex).join(", ");
+  const _descBits=[]; if(_intent.desc.bold)_descBits.push("bold: thick, heavy shapes with strong contrast"); if(_intent.desc.clean)_descBits.push("clean: minimal, uncluttered, few shapes, generous spacing"); if(_intent.desc.soft)_descBits.push("soft: rounded corners and gentle curves everywhere, no sharp spikes"); if(_intent.desc.crisp)_descBits.push("crisp: sharp, precise edges");
+  const intentLines=(_intent.excludedColors.length?("\n12. EXCLUDED COLOURS — never use these colours anywhere, not even for small details: "+exclHexLine+"."):"")+(_intent.excludedEls.length?("\n13. EXCLUDED ELEMENTS — do NOT draw these, the user explicitly excluded them: "+_intent.excludedEls.join(", ")+"."):"")+(shadeHexLine?("\n14. SHADE-MAPPED COLOURS — where the user asks for a shade, use these exact hex values: "+shadeHexLine+"."):"")+(_descBits.length?("\n15. STYLE EMPHASIS from the user's own words — "+_descBits.join("; ")+"."):"");
   const styleExtra={"silhouette":"STYLE RULES — SILHOUETTE NEGATIVE SPACE: draw the body as ONE solid #14161c shape. Then make the named details READABLE by cutting them out visually: draw each inner detail (grille slats, headlights, windows, panel lines, highlights) as a pure-white #FFFFFF shape laid ON TOP of the body exactly where that detail belongs. The white shapes are negative space — holes that let the background show through — never separate white objects, and white is used for nothing else. Keep them bold and simple. A silhouette whose named details are not cut out is a featureless blob and will be rejected. For a FRONT view: keep the outline symmetric about the centre line, with a flat bottom edge resting on a ground line, near-vertical sides, a windshield band cut across the upper third, the grille centred in the lower half, and one headlight cut out at each front corner.","isometric":"STYLE RULES — ISOMETRIC: draw in true isometric projection (every receding edge at 30 degrees, no vanishing points, no perspective foreshortening); build the subject from box-like forms with exactly three flat tones per colour — top face lightest, left face mid, right face darkest.","geometric":"STYLE RULES — GEOMETRIC: build the subject ONLY from clean geometric primitives — circles, triangles, rectangles, semicircles and simple polygons with straight edges and perfect arcs; minimal path count, bold simple shapes.","duotone":"STYLE RULES — DUOTONE: use EXACTLY two colours — the two palette colours given (or the two colours the user names, if they name colours); shape the subject with flat tonal steps of those two colours only (dark colour for shadow masses, light colour for lit masses); no third colour, no tints.","outline":"STYLE RULES — OUTLINE: every major shape carries a bold outline — draw each shape as a slightly LARGER dark silhouette copy of itself placed directly behind the filled shape, so a thick dark outline shows around every form; keep fills flat.","semi-flat shaded":"STYLE RULES — SEMI-FLAT SHADED: flat colours plus exactly ONE extra flat shade shape per form — a darker shade of the same hue laid over part of the shape to suggest soft shadow; shades are flat fills only, never gradients.","vintage engraving":"STYLE RULES — VINTAGE ENGRAVING: build the whole image from parallel hatch lines and cross-hatching drawn as thin FILLED paths (long thin closed slivers) in the single ink colour; forms and shading emerge from line density and direction; no solid filled masses except tiny accents."}[style]||"";
   return `You are an expert vector illustrator producing artwork for premium stock sites (Adobe Stock / Shutterstock). Create a clean, professional SVG illustration from the user's description.
 
@@ -4052,7 +4127,7 @@ STRICT SVG RULES — follow every one, the file will be machine-checked:
 3. Use ONLY <path>, <circle>, <ellipse>, <rect>, <polygon> elements, organised inside <g id="..."> groups whose ids name each part (e.g. id="head", id="left-ear").
 4. NEVER use: text, image, use, gradients, filters, masks, clip paths, scripts, styles, or any external reference. Fills are flat solid colours only, fill="#RRGGBB".
 5. ILLUSTRATOR-CLEAN PATHS: every filled shape must be a CLOSED path (end the d attribute with Z). Use smooth bezier curves with as many anchor points as the outline needs to be ACCURATE — the correctness of the shape outranks point economy, so never flatten a curve into a straight chord just to save points. Clean professional work like an Illustrator file: never jagged polylines or hundreds of tiny segments. No duplicate points, no zero-length segments, no tiny stray fragments.
-6. COLOURS — the user's words outrank the palette: any colour the user NAMES in the description below (e.g. "red", "yellow", "black", "white") MUST be drawn in exactly that colour, even if it is not in the palette — never substitute a palette colour for a colour the user named. For parts whose colour the user does NOT name, choose from this palette: ${palTxt}. Use at most ${style==="silhouette"?"2":(style==="vintage engraving"?"1":(style==="duotone"?"2":8))} distinct fill colours in total.${namedHex?" EXACT HEX for colours the user names — use these exact hex values for those colours, no substitutes and no near-misses: "+namedHex+".":""}
+6. COLOURS — the user's words outrank the palette: any colour the user NAMES in the description below (e.g. "red", "yellow", "black", "white") MUST be drawn in exactly that colour, even if it is not in the palette — never substitute a palette colour for a colour the user named. For parts whose colour the user does NOT name, choose from this palette: ${palTxt}. Use at most ${style==="silhouette"?"2":(style==="vintage engraving"?"1":(style==="duotone"?"2":8))} distinct fill colours in total.${namedHex?" EXACT HEX for colours the user names — use these exact hex values for those colours, no substitutes and no near-misses: "+namedHex+".":""}${intentLines}
 7. Compose the subject centred, filling about 85% of the ${RW}×${RH} ${orient} frame (ratio ${state.ratio}) — compose FOR this frame's shape, spreading the design to suit it rather than centring everything as if it were square. Transparent background (no background rect) unless the user explicitly asks for one.
 8. Style: ${style}. ${style==="line art"?"Use clean stroked outlines (stroke colour from palette, stroke-width 10–16, fill none or light fills) with round caps and joins.":""}${style==="logo style"?"Bold, minimal, memorable mark — very few shapes, strong silhouette, works at tiny sizes.":""}${styleExtra?" "+styleExtra:""}
 9. PART INVENTORY: before drawing, list every part named in the description below. Draw EVERY named part as its own <g> group whose id names that part, containing its own shape(s). A named part that is missing, merged invisibly into another shape, or too small to recognise is a failed drawing.
@@ -4108,6 +4183,7 @@ function designQuality(svgText,userPrompt,style){
     const nc=normColor(el.getAttribute("fill")||""); if(nc&&f!=="none") colours.add(nc);
   }
   const errors=[];
+  { const _qi=parseNaturalIntent(userPrompt); for(const ec of _qi.excludedColors){ if(colours.has(ec.hex)) errors.push("the colour "+ec.name+" ("+ec.hex+") was used even though the user explicitly excluded it — remove every trace of it"); } for(const sc of _qi.shades){ if(colours.has(NAMED[sc.name])&&!colours.has(sc.hex)) errors.push("the user asked for "+sc.phrase+" — use the shade "+sc.hex+", not the plain colour "+NAMED[sc.name]); } }
   if(filled&&closed/filled<0.9) errors.push("only "+Math.round(100*closed/filled)+"% of filled shapes are closed paths — close every filled shape with Z");
   const cap=style==="silhouette"?2:(style==="vintage engraving"?1:(style==="duotone"?2:8));
   if(colours.size>cap) errors.push(colours.size+" distinct fill colours used — the limit for this style is "+cap);
@@ -4398,13 +4474,24 @@ function loadTraceFile(file){
       const MAX=900, sc=Math.min(1,MAX/Math.max(img.naturalWidth,img.naturalHeight));
       const w=Math.max(2,Math.round(img.naturalWidth*sc)), h=Math.max(2,Math.round(img.naturalHeight*sc));
       const cv=document.createElement("canvas"); cv.width=w; cv.height=h;
-      const cx=cv.getContext("2d"); cx.drawImage(img,0,0,w,h);
+      const cx=cv.getContext("2d");
+      /* v1.1.27: composite transparency onto WHITE before tracing. Before
+         this, a transparent PNG's corners read as black, the background
+         detector picked near-black as the backdrop, and dark artwork
+         (e.g. navy line icons) merged into it and vanished — only bright
+         accents survived the trace. */
+      const _probe=document.createElement("canvas"); _probe.width=w; _probe.height=h;
+      const _px=_probe.getContext("2d"); _px.drawImage(img,0,0,w,h);
+      const _pd=_px.getImageData(0,0,w,h).data; let _alphaPx=0;
+      for(let _i=3;_i<_pd.length;_i+=16){ if(_pd[_i]<250) _alphaPx++; }
+      const hadAlpha=_alphaPx>40;
+      cx.fillStyle="#ffffff"; cx.fillRect(0,0,w,h); cx.drawImage(img,0,0,w,h);
       const flat=flattenTraceBackground(cx.getImageData(0,0,w,h));
       state.traceImg={dataUrl:rd.result,w,h,imageData:flat.imageData,bg:flat.bg,bgSnapped:flat.snapped,name:file.name};
       $("#dropThumb").src=rd.result; $("#dropThumb").classList.remove("hidden");
       $("#dropEmpty").classList.add("hidden");
       $("#dropName").textContent=file.name+" · "+img.naturalWidth+"×"+img.naturalHeight;
-      setStatus("#traceStatus","Image loaded. Press Trace to Vector.","ok");
+      setStatus("#traceStatus",hadAlpha?"Image loaded — its transparent background was placed on white for tracing (Remove background can lift the white away again). Press Trace to Vector.":"Image loaded. Press Trace to Vector.","ok");
     };
     img.src=rd.result;
   };
@@ -4618,7 +4705,7 @@ async function exportPNG(){
 
 /* ---------------- design sets: icons / characters / ornaments ---------------- */
 const SET_LAYOUTS={
-  icons:{12:[4,3],16:[4,4],24:[6,4]},
+  icons:{4:[2,2],6:[3,2],8:[4,2],12:[4,3],16:[4,4],24:[6,4]},
   characters:{6:[3,2],9:[3,3],12:[4,3]},
   ornaments:{8:[4,2],12:[4,3],16:[4,4]}
 };
@@ -4649,7 +4736,7 @@ function buildSetPrompt(kind,theme,eff){
   const style=kind==="characters"?"filled":((eff&&eff.style)||state.setStyle);
   let itemsList="", styleRules="";
   if(kind==="icons"){
-    itemsList="Choose "+count+" DIFFERENT, instantly recognisable icons for the theme, in row-major order. Name each group icon-NN-shortname (e.g. icon-01-briefcase). For every icon use the universally recognised standard pictogram — the solid stock-library version a buyer would expect (briefcase with handle and clasp, envelope with a diagonal flap, gear with teeth around a centre hole, ID badge with a person silhouette and clip, target with concentric rings and a solid centre dot).";
+    itemsList=(state._setItems&&state._setItems.length>=2)?("EXACT ITEMS \u2014 draw exactly these "+state._setItems.length+" items, in this order, one per cell, NEVER repeat an item and never invent others:\n"+state._setItems.map(function(x,i){ return (i+1)+". "+x; }).join("\n")+"\n") : "Choose "+count+" DIFFERENT, instantly recognisable icons for the theme, in row-major order. Name each group icon-NN-shortname (e.g. icon-01-briefcase). For every icon use the universally recognised standard pictogram — the solid stock-library version a buyer would expect (briefcase with handle and clasp, envelope with a diagonal flap, gear with teeth around a centre hole, ID badge with a person silhouette and clip, target with concentric rings and a solid centre dot).";
     styleRules=style==="line"
       ? "STYLE: line icons — stroked paths ONLY: stroke colour per the colour rule, stroke-width EXACTLY 56 on every path, fill=\"none\", stroke-linecap=\"round\", stroke-linejoin=\"round\". Small accent details may be filled shapes in the accent colour (duotone only)."
       : "STYLE: filled icons — flat filled shapes ONLY, no strokes. Build each icon from 2–6 solid shapes, and cut its inner details as pure-white #FFFFFF NEGATIVE-SPACE shapes laid on top of the silhouette (envelope flap diagonals, document text lines, calendar grid, gear centre hole, badge portrait, briefcase clasp) — white is allowed ONLY for these cut-out details, never as a separate object. Draw every silhouette as ONE simple closed outline per path — NEVER nest a second subpath inside a path to fake a seam or a hole (it renders as a real hole and hollows the icon out). A plain square, rectangle or blob is NOT a finished icon: every icon must show the features that make it instantly recognisable. Construction recipes: BAR CHART = 3–4 SEPARATE solid vertical bars, each at least 90 units wide, of increasing height, all standing on one shared solid base bar — never one block with slots cut out, never thin floating lines. CALENDAR = a solid block with a header band on top (two short white hanger lines) and a grid of at least 6 small white squares in the body below. ENVELOPE = one solid rectangle, the flap is ONLY the white triangle laid on top. GEAR = draw a solid disc, then place 8 identical small rectangles as SEPARATE paths whose centres sit ON the disc's rim at 0°, 45°, 90°, 135°, 180°, 225°, 270° and 315°, each rotated to point straight outward, then a white centre circle — the result must read as a cog wheel, never arrows, never a sun or starburst, and NEVER one continuous zigzag or star outline (zigzag outlines self-intersect and are rejected). ID BADGE = a vertical solid card; inside it, near the top, a white NEGATIVE-SPACE person (a filled circle head above a filled half-circle shoulders), with two short white lines under the person. LIGHT BULB = a round globe that narrows at the bottom into a short neck, then a screw base of 2 stacked rectangles slightly narrower than the globe plus a tiny tip under them — no stripe across the globe, no balloon string. PADLOCK = a solid rounded-rectangle body with a thick U-shaped shackle arching over the top as part of the same silhouette, and a white keyhole (small circle over a short slot) in the body — never a plain square. Flat front view only — no 3D offsets, no duplicate shadow copy behind a shape, no dashed rings. Attach every detail to the icon's body (a handle touches the case, a pin point touches the pin head). Keep the visual weight (amount of filled area) consistent across all icons — every icon fills roughly the same share of its 640×640 area.";
@@ -4841,14 +4928,24 @@ function themeSetIntent(theme){
   let style=null;
   if(/\bfilled\b|flat filled|bold solid|solid\s+(colou?r\s+)?(blocks|shapes|icons|fill)/.test(t)) style="filled";
   else if(/\bline\s*(icons?|style|art)\b|\boutline\s*(icons?|style)\b/.test(t)) style="line";
+  /* v1.1.27: intent-driven background + colour. A NEGATED background/colour
+     is never applied ("no white background" used to FORCE white), and a
+     colour named in the theme (dark blue, light green, dark grey…) becomes
+     the set's solid colour instead of being silently ignored. */
+  const intent=parseNaturalIntent(theme);
   let bg=null;
-  if(/pure white|solid white|white background|background[^\n]{0,24}white/.test(t)) bg="#ffffff";
-  else {
-    const bm=t.match(/\b(black|navy|blue|green|red|yellow|orange|pink|purple|teal|cream|ivory|beige|grey|gray)\s+background\b/);
-    if(bm) bg=NAMED[bm[1]]||null;
-    else if(/\bdark background\b/.test(t)) bg="#10151d";
+  if(!intent.noBackground){
+    if(/pure white|solid white|white background|background[^\n]{0,24}white/.test(t) && !intent.excludedColors.find(e=>e.name==="white")) bg="#ffffff";
+    else {
+      const bm=t.match(/\b(black|navy|blue|green|red|yellow|orange|pink|purple|teal|cream|ivory|beige|grey|gray)\s+background\b/);
+      if(bm && !intent.excludedColors.find(e=>e.name===bm[1])) bg=NAMED[bm[1]]||null;
+      else if(/\bdark background\b/.test(t)) bg="#10151d";
+    }
   }
-  return {style,bg};
+  let color=null;
+  if(intent.shades.length) color={phrase:intent.shades[0].phrase,hex:intent.shades[0].hex};
+  else if(intent.plain.length) color={phrase:intent.plain[0].name,hex:intent.plain[0].hex};
+  return {style,bg,color,excludedColors:intent.excludedColors,noBg:intent.noBackground,items:parseSetItems(theme)};
 }
 function sheetHasBackground(root,color){
   const vb=(root.getAttribute("viewBox")||"0 0 1000 1000").trim().split(/[\s,]+/).map(Number);
@@ -5336,15 +5433,25 @@ async function onGenerateSet(){
   const intent=themeSetIntent(theme);
   const effStyle=kind==="characters"?"filled":(intent.style||state.setStyle);
   const cfg={kind,count,cols,rows,style:effStyle,reqStyle:effStyle,styleFromTheme:!!intent.style,bg:intent.bg,colorMode:state.setColorMode,allowed:setColourAllowed(),primary:setColourPrimary()};
+  /* v1.1.27 CONTRAST GUARD: if the icon colour would (nearly) equal the
+     sheet background the set would be invisible — switch the background
+     and say so loudly instead of delivering invisible icons. */
+  if(cfg.bg&&cfg.primary&&normColor(cfg.primary)===normColor(cfg.bg)||(cfg.bg&&cfg.primary&&Math.abs(hexLum(normColor(cfg.primary))-hexLum(normColor(cfg.bg)))<0.10)){
+    const _newBg=hexLum(normColor(cfg.primary))>0.5?"#16324f":"#ffffff";
+    cfg.contrastNote="Contrast guard: "+cfg.primary+" icons on a "+cfg.bg+" background would be invisible \u2014 background switched to "+_newBg+" so the icons can be seen.";
+    cfg.bg=_newBg; intent.bg=_newBg; toast(cfg.contrastNote);
+  }
   setBusy("#btnSetGenerate",true); $("#setBtnTxt").textContent="Generating set…";
   let lastErrors=[], fallback=null;
   const deliver=(finalSvg,finalStats,mergedChecks,anaFinal,meaning)=>{
     useCredit();
     setCurrent({svg:finalSvg,stats:finalStats,source:kind,title:"",keywords:null,subject:theme,
       setInfo:{kind,count,cols,rows,colorMode:cfg.colorMode,style:cfg.style,checks:mergedChecks,items:anaFinal.items.map(it=>({id:it.id,paths:it.paths,fills:it.fills}))}});
+    { const _names=anaFinal.items.map(it=>it.id.replace(/^(icon|pose|ornament)-\d+-/,"")); const _dup=_names.filter((n,i)=>_names.indexOf(n)!==i); if(_dup.length) mergedChecks=mergedChecks.concat([{label:"Set: no repeat-filled icons",pass:false,val:"repeated: "+[...new Set(_dup)].join(", ")}]); }
     const passed=mergedChecks.filter(ch=>ch.pass).length;
     let _msg="Set created — "+anaFinal.items.length+" items · "+passed+"/"+mergedChecks.length+" set checks pass. Generating title & keywords…";
     if(meaning&&meaning.stillWeak&&meaning.stillWeak.length) _msg+=" Meaning check: "+meaning.stillWeak.join(", ")+" still unclear — refine from the Edit panel.";
+    if(cfg.contrastNote) _msg+=" "+cfg.contrastNote;
     setStatus("#setStatus",_msg,passed===mergedChecks.length?"ok":"");
     finishWithMetadata(theme+" — "+(kind==="icons"?"icon set":kind==="characters"?"character pose set":"ornament pack")+" of "+count+", "+cfg.style+" style, "+cfg.colorMode+" colour mode, flat vector, consistent style");
   };
@@ -6673,6 +6780,20 @@ function parseSetPrompt(){
     $$("#setStyleSeg button").forEach(function(b){ b.classList.toggle("on",b.dataset.sstyle===st); });
     applied.push(st+" style");
   }
+  /* v1.1.27: theme colour words, explicit item lists and negated
+     backgrounds are applied too — and said out loud in the toast. */
+  var _ni=themeSetIntent(theme);
+  if(_ni.color){
+    state.setColorMode="solid"; state.setSolid=_ni.color.hex;
+    $$("#setColorSeg button").forEach(function(b){ b.classList.toggle("on",b.dataset.cmode==="solid"); });
+    renderSetColorUI(); applied.push("colour: "+_ni.color.phrase+" "+_ni.color.hex);
+  }
+  if(_ni.items&&_ni.items.length>=2){
+    state._setItems=_ni.items;
+    if(SET_LAYOUTS[state.setKind]&&SET_LAYOUTS[state.setKind][_ni.items.length]&&state.setCount!==_ni.items.length){ state.setCount=_ni.items.length; renderSetCounts(); }
+    applied.push(_ni.items.length+" named items — exactly those, no repeats or filler");
+  } else state._setItems=null;
+  if(_ni.noBg) applied.push("no background (transparent)");
   if(applied.length) toast("From your prompt: "+applied.join(" · "));
 }
 function parseCreatePrompt(){
