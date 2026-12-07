@@ -125,6 +125,11 @@ input[type=range]::-moz-range-thumb{width:15px;height:15px;border-radius:50%;bac
 .statusline{font-size:16.5px;color:var(--mut);min-height:18px}
 .statusline.err{color:#f39a94}
 .statusline.ok{color:#8fe3b4}
+.tracewarn{margin-top:10px;padding:12px 14px;border:1.5px solid #d97706;border-radius:10px;background:rgba(217,119,6,.10);font-size:14.5px;line-height:1.45}
+.tracewarn .tw-title{font-weight:800;color:#d97706;margin-bottom:5px}
+.tracewarn .tw-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+.tracewarn .tw-tip{margin-top:8px;color:var(--mut);font-size:13.5px}
+.tracenote{margin-top:10px;padding:10px 12px;border:1px solid var(--line,#3a4152);border-left:4px solid #d97706;border-radius:8px;font-size:14px;line-height:1.45;color:var(--mut)}
 
 /* dropzone */
 .drop{border:1.6px dashed #333c56;border-radius:var(--rad);background:var(--bg);padding:26px 16px;text-align:center;cursor:pointer;transition:.15s}
@@ -1339,6 +1344,16 @@ html.mobi.view-desktop main{padding:0 10px 24px}
           </div>
           <button class="btn primary block" id="btnTrace" style="margin-top:6px"><span class="spin"></span><span id="traceBtnTxt">◈&nbsp; Trace to Vector</span></button>
           <div class="statusline" id="traceStatus" style="margin-top:10px"></div>
+          <div id="traceCheckerWarn" class="tracewarn hidden">
+            <div class="tw-title">⚠ Checkerboard baked into this image</div>
+            <div>This file only <em>looks</em> transparent — the grey checkerboard is part of the picture itself (there is no real transparency in the file). The checker squares <strong>will be traced as artwork</strong>, and artwork that nearly matches the checker tones (like dark blue line icons on a dark checker) can be lost completely. For a clean trace, use the original transparent PNG instead.</div>
+            <div class="tw-actions">
+              <button type="button" class="btn small" id="twTraceAnyway">Trace anyway</button>
+              <button type="button" class="btn small ghost" id="twChooseOther">Choose a different image</button>
+            </div>
+            <div class="tw-tip">Tip: if the checkerboard is only a frame around the artwork, crop the image down to the artwork in any photo editor first — a cropped file traces cleanly.</div>
+          </div>
+          <div id="traceTextNote" class="tracenote hidden">This image looks <strong>text-heavy</strong>. Flat tracing turns letters into filled shapes — a big headline may stay roughly readable, but small text is usually lost or garbled. For crisp words, trace the artwork without text and re-add the text as real text afterwards.</div>
           <div class="hint">Sliders re-trace live as you move them.</div>
         </div>
 
@@ -1640,7 +1655,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
         <div class="statusline" id="setStatus"></div>
         <div class="statusline" id="setKeyStatus" style="margin-top:2px">No API key</div>
       </div>
-      <div class="sig">VectorForge v1.1.26</div>
+      <div class="sig">VectorForge v1.1.27</div>
     </div>
   </section>
 </main>
@@ -4465,6 +4480,173 @@ function dropBackgroundPaths(svgStr,bgHex){
   });
   return {svg:new XMLSerializer().serializeToString(root),dropped};
 }
+/* v1.1.27: baked-in checkerboard detection. Some "transparent PNG" files
+   are really flat preview composites — the transparency checkerboard is
+   baked into the pixels and there is no alpha at all. The tracer then
+   treats the checker as artwork (re-audit tr4: navy line icons on a dark
+   checker were destroyed, and the tool said nothing). This detector
+   samples corner/edge patches of the loaded image for a two-tone neutral
+   alternating grid. Validated against the audit fixtures: fires on the
+   baked-checker icon set (6/8 regions) and fox (5/8), stays silent on a
+   JPG photo, a text banner and synthetic gradient art. */
+function detectBakedChecker(data, w, h){
+  function regionScore(x0, y0, rs){
+    const counts = new Map();
+    for(let y = y0; y < y0 + rs; y++) for(let x = x0; x < x0 + rs; x++){
+      const i = (y * w + x) * 4;
+      const key = ((data[i] >> 2) << 12) | ((data[i + 1] >> 2) << 6) | (data[i + 2] >> 2);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    if(counts.size < 2) return 0;
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2)
+      .map(([k]) => [((k >> 12) & 63) * 4 + 2, ((k >> 6) & 63) * 4 + 2, (k & 63) * 4 + 2]);
+    const A = top[0], B = top[1];
+    for(const T of [A, B]){
+      if(Math.max(Math.abs(T[0] - T[1]), Math.abs(T[1] - T[2]), Math.abs(T[0] - T[2])) > 30) return 0; // tones must be near-neutral
+    }
+    const lumD = Math.abs((A[0] + A[1] + A[2]) / 3 - (B[0] + B[1] + B[2]) / 3);
+    if(lumD < 5 || lumD > 95) return 0;
+    const cls = new Int8Array(rs * rs);
+    let classified = 0;
+    for(let y = 0; y < rs; y++) for(let x = 0; x < rs; x++){
+      const i = ((y0 + y) * w + (x0 + x)) * 4;
+      const dA = Math.abs(data[i] - A[0]) + Math.abs(data[i + 1] - A[1]) + Math.abs(data[i + 2] - A[2]);
+      const dB = Math.abs(data[i] - B[0]) + Math.abs(data[i + 1] - B[1]) + Math.abs(data[i + 2] - B[2]);
+      if(Math.abs(dA - dB) >= 9){ cls[y * rs + x] = dA < dB ? 1 : 2; classified++; }
+    }
+    if(classified < 0.80 * rs * rs) return 0;
+    const medRun = (vals) => {
+      const runs = []; let cur = 0, n = 0;
+      for(const v of vals){
+        if(v !== 0 && v === cur) n++;
+        else if(v !== 0){ if(cur !== 0 && n >= 2) runs.push(n); cur = v; n = 1; }
+        else { if(cur !== 0 && n >= 2) runs.push(n); cur = 0; n = 0; }
+      }
+      if(cur !== 0 && n >= 2) runs.push(n);
+      if(runs.length < 3) return 0;
+      runs.sort((a, b) => a - b);
+      return runs[Math.floor(runs.length / 2)];
+    };
+    const rowAt = f => { const y = Math.floor(rs * f), out = []; for(let x = 0; x < rs; x++) out.push(cls[y * rs + x]); return out; };
+    const colAt = f => { const x = Math.floor(rs * f), out = []; for(let y = 0; y < rs; y++) out.push(cls[y * rs + x]); return out; };
+    const sr = Math.max(medRun(rowAt(0.25)), medRun(rowAt(0.5)), medRun(rowAt(0.75)));
+    const sc = Math.max(medRun(colAt(0.25)), medRun(colAt(0.5)), medRun(colAt(0.75)));
+    if(sr < 3 || sc < 3 || Math.abs(sr - sc) > 2.5) return 0;
+    const s = Math.max(3, Math.round((sr + sc) / 2));
+    if(s > 40) return 0;
+    let best = 0;
+    for(let ox = 0; ox < s; ox++) for(let oy = 0; oy < s; oy++){
+      let agree = 0, total = 0;
+      for(let y = 0; y < rs; y += 2) for(let x = 0; x < rs; x += 2){
+        const c = cls[y * rs + x];
+        if(!c) continue;
+        total++;
+        const par = (Math.floor((x + ox) / s) + Math.floor((y + oy) / s)) % 2;
+        if((par === 0 ? 1 : 2) === c) agree++;
+      }
+      if(total && agree / total > best) best = agree / total;
+      if(best >= 0.995) return best;
+    }
+    return best;
+  }
+  const rs = Math.max(24, Math.min(120, Math.round(Math.min(w, h) * 0.28)));
+  if(rs < 12 || w < rs * 2 || h < rs * 2) return { hit: false, regions: 0 };
+  const mx = Math.round(w / 2 - rs / 2), my = Math.round(h / 2 - rs / 2);
+  const regs = [[0, 0], [w - rs, 0], [0, h - rs], [w - rs, h - rs], [mx, 0], [mx, h - rs], [0, my], [w - rs, my]];
+  let pos = 0;
+  for(const [x0, y0] of regs){ if(regionScore(x0, y0, rs) >= 0.86) pos++; }
+  return { hit: pos >= 3, regions: pos };
+}
+/* v1.1.27: text-heavy heuristic for the standing small-text notice.
+   Counts letter-like components (small, stroke-sized blobs on a locally
+   contrasting background) that cluster into aligned rows of similar
+   heights — the signature of real text lines. Validated: the audit's
+   text banner scores 110 across 11 rows (notice fires at >=80 in >=5
+   rows); a steel-product photo scores 59/4 and stays silent, as do the
+   icon set, fox and alpha fixtures (0). */
+function detectTextHeavy(data, w, h){
+  // Caller passes an image already scaled to <=700px wide (canvas
+  // downscale, like the prototype's resize) — the component size bands
+  // below are calibrated at that scale.
+  const W = w, H = h;
+  if(W < 50 || H < 50) return { heavy: false, score: 0, rows: 0 };
+  const g = new Float32Array(W * H);
+  for(let y = 0; y < H; y++) for(let x = 0; x < W; x++){
+    const i = (y * w + x) * 4;
+    g[y * W + x] = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+  }
+  // local mean over a 15x15 window via an integral image (exact
+  // clamped-window means, matching the validated prototype)
+  const mean = new Float32Array(W * H), R = 7;
+  const integ = new Float64Array((W + 1) * (H + 1));
+  for(let y = 0; y < H; y++){
+    let rowAcc = 0;
+    for(let x = 0; x < W; x++){
+      rowAcc += g[y * W + x];
+      integ[(y + 1) * (W + 1) + x + 1] = integ[y * (W + 1) + x + 1] + rowAcc;
+    }
+  }
+  for(let y = 0; y < H; y++){
+    const y0 = Math.max(0, y - R), y1 = Math.min(H - 1, y + R);
+    for(let x = 0; x < W; x++){
+      const x0 = Math.max(0, x - R), x1 = Math.min(W - 1, x + R);
+      const sum = integ[(y1 + 1) * (W + 1) + x1 + 1] - integ[y0 * (W + 1) + x1 + 1]
+                - integ[(y1 + 1) * (W + 1) + x0] + integ[y0 * (W + 1) + x0];
+      mean[y * W + x] = sum / ((x1 - x0 + 1) * (y1 - y0 + 1));
+    }
+  }
+  const comps = [];
+  const labels = new Int32Array(W * H);
+  for(const dark of [true, false]){
+    labels.fill(0);
+    let next = 0;
+    for(let start = 0; start < W * H; start++){
+      const on = dark ? (g[start] < mean[start] - 25) : (g[start] > mean[start] + 25);
+      if(!on || labels[start]) continue;
+      next++;
+      let minx = W, maxx = 0, miny = H, maxy = 0, area = 0;
+      const stack = [start]; labels[start] = next;
+      while(stack.length){
+        const p = stack.pop(), px = p % W, py = (p / W) | 0;
+        area++;
+        if(px < minx) minx = px; if(px > maxx) maxx = px;
+        if(py < miny) miny = py; if(py > maxy) maxy = py;
+        for(let dy = -1; dy <= 1; dy++) for(let dx = -1; dx <= 1; dx++){
+          if(!dx && !dy) continue;
+          const nx = px + dx, ny = py + dy;
+          if(nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const q = ny * W + nx;
+          if(labels[q]) continue;
+          const qon = dark ? (g[q] < mean[q] - 25) : (g[q] > mean[q] + 25);
+          if(qon){ labels[q] = next; stack.push(q); }
+        }
+      }
+      const hh = maxy - miny + 1, ww = maxx - minx + 1;
+      if(hh >= 5 && hh <= 36 && ww >= 2 && ww <= 52 && area >= 10 && area <= 1200){
+        const fill = area / (hh * ww);
+        if(fill >= 0.12 && fill <= 0.92) comps.push({ cy: (miny + maxy) / 2, h: hh });
+      }
+    }
+  }
+  if(!comps.length) return { heavy: false, score: 0, rows: 0 };
+  comps.sort((a, b) => a.cy - b.cy);
+  const used = new Array(comps.length).fill(false);
+  let score = 0, rows = 0;
+  for(let i = 0; i < comps.length; i++){
+    if(used[i]) continue;
+    const row = [comps[i]]; used[i] = true;
+    for(let j = i + 1; j < comps.length; j++){
+      if(used[j]) continue;
+      if(Math.abs(comps[j].cy - comps[i].cy) <= Math.max(5, 0.45 * comps[i].h)){ row.push(comps[j]); used[j] = true; }
+    }
+    if(row.length >= 6){
+      const mh = row.reduce((a, c) => a + c.h, 0) / row.length;
+      const sd = Math.sqrt(row.reduce((a, c) => a + (c.h - mh) * (c.h - mh), 0) / row.length);
+      if(sd / Math.max(1, mh) <= 0.55){ score += row.length; rows++; }
+    }
+  }
+  return { heavy: score >= 80 && rows >= 5, score, rows };
+}
 function loadTraceFile(file){
   if(!file||!/^image\//.test(file.type)) { toast("Please choose a PNG or JPG image"); return; }
   const rd=new FileReader();
@@ -4485,13 +4667,32 @@ function loadTraceFile(file){
       const _pd=_px.getImageData(0,0,w,h).data; let _alphaPx=0;
       for(let _i=3;_i<_pd.length;_i+=16){ if(_pd[_i]<250) _alphaPx++; }
       const hadAlpha=_alphaPx>40;
+      /* v1.1.27: source-quality warnings, shown BEFORE any trace/export.
+         A baked-in checkerboard only exists when the file has NO real
+         transparency; the text check runs on the composited image that
+         will actually be traced. */
+      let checker={hit:false,regions:0};
+      try{ if(!hadAlpha) checker=detectBakedChecker(_pd,w,h); }catch(e){ /* detection must never break loading */ }
       cx.fillStyle="#ffffff"; cx.fillRect(0,0,w,h); cx.drawImage(img,0,0,w,h);
+      let textInfo={heavy:false,score:0,rows:0};
+      try{
+        const _tc=document.createElement("canvas");
+        const _tsc=Math.min(1,700/w); _tc.width=Math.max(2,Math.round(w*_tsc)); _tc.height=Math.max(2,Math.round(h*_tsc));
+        const _tx=_tc.getContext("2d"); _tx.drawImage(cv,0,0,_tc.width,_tc.height);
+        textInfo=detectTextHeavy(_tx.getImageData(0,0,_tc.width,_tc.height).data,_tc.width,_tc.height);
+      }catch(e){ /* detection must never break loading */ }
       const flat=flattenTraceBackground(cx.getImageData(0,0,w,h));
-      state.traceImg={dataUrl:rd.result,w,h,imageData:flat.imageData,bg:flat.bg,bgSnapped:flat.snapped,name:file.name};
+      state.traceImg={dataUrl:rd.result,w,h,imageData:flat.imageData,bg:flat.bg,bgSnapped:flat.snapped,name:file.name,checker:checker,textHeavy:textInfo.heavy};
       $("#dropThumb").src=rd.result; $("#dropThumb").classList.remove("hidden");
       $("#dropEmpty").classList.add("hidden");
       $("#dropName").textContent=file.name+" · "+img.naturalWidth+"×"+img.naturalHeight;
-      setStatus("#traceStatus",hadAlpha?"Image loaded — its transparent background was placed on white for tracing (Remove background can lift the white away again). Press Trace to Vector.":"Image loaded. Press Trace to Vector.","ok");
+      const _cw=$("#traceCheckerWarn"); if(_cw) _cw.classList.toggle("hidden",!checker.hit);
+      const _tn=$("#traceTextNote"); if(_tn) _tn.classList.toggle("hidden",!textInfo.heavy);
+      if(checker.hit){
+        setStatus("#traceStatus","⚠ Warning: this image has a checkerboard baked into its pixels (no real transparency) — read the warning below before tracing.","err");
+      } else {
+        setStatus("#traceStatus",hadAlpha?"Image loaded — its transparent background was placed on white for tracing (Remove background can lift the white away again). Press Trace to Vector.":"Image loaded. Press Trace to Vector.","ok");
+      }
     };
     img.src=rd.result;
   };
@@ -4536,7 +4737,8 @@ async function doTrace({live=false}={}){
     +(attempts>1?" · auto-simplified to fit the 5,000-path budget":"")
     +(bgDropped?" · backdrop removed ("+bgDropped+" paths)":"")
     +(proc.stats.repairedSubpaths?" · "+proc.stats.repairedSubpaths+" self-intersecting subpaths repaired":"")
-    +(proc.stats.sliversDropped?" · "+proc.stats.sliversDropped+" slivers dropped":""),"ok");
+    +(proc.stats.sliversDropped?" · "+proc.stats.sliversDropped+" slivers dropped":"")
+    +(state.traceImg.checker&&state.traceImg.checker.hit?" · ⚠ reminder: the baked-in checkerboard was traced as artwork — check the result before exporting":""),"ok");
   if(attempts>1&&!live) toast("Trace auto-simplified to stay under the 5,000-path budget");
   if(!live){
     if(getKey()) finishWithMetadata("vector illustration: "+subjMeta+" (traced from an image, "+proc.stats.pathCount+" paths, "+proc.stats.colourCount+" flat colours)");
@@ -6609,6 +6811,8 @@ function init(){
   $("#btnUndoRefine").onclick=onUndoRefine;
   $("#refineIn").addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); onRefine(); } });
   $("#btnTrace").onclick=onTrace;
+  const _twA=$("#twTraceAnyway"); if(_twA) _twA.onclick=()=>{ const b=$("#traceCheckerWarn"); if(b) b.classList.add("hidden"); onTrace(); };
+  const _twC=$("#twChooseOther"); if(_twC) _twC.onclick=()=>{ const f=$("#fileIn"); if(f) f.click(); };
   const dz=$("#dropZone"), fi=$("#fileIn");
   dz.onclick=()=>fi.click();
   fi.onchange=()=>{ if(fi.files[0]) loadTraceFile(fi.files[0]); fi.value=""; };
