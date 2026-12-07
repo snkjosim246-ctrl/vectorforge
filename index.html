@@ -891,7 +891,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
       {key:"tile",icon:"▩",label:"Tiling",ids:["patTileSeg"]}
     ]
   };
-  var TABNAMES={create:"Create",trace:"Trace Image",sets:"Sets",pattern:"Pattern",library:"Library",settings:"Settings",guide:"Settings"};
+  var TABNAMES={create:"Text to Vector",trace:"Image to Vector",sets:"Icon Generator",pattern:"Pattern",library:"Library",settings:"Settings",guide:"Settings"};
 
   var built=false, dock=null, fieldsWrap=null, verdict=null, genBar=null, statusSlot=null, details=null, iconRail=null, menuBtn=null, tabName=null;
   var utilWrap=null, editBtn=null, editFly=null, saveBtn=null, embBtn=null, exportCard=null; /* v1.1.14 left-column utility stack */
@@ -968,7 +968,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
     if(nav){
       menuBtn=document.createElement("div"); menuBtn.id="mMenuBtn"; menuBtn.setAttribute("role","button"); menuBtn.textContent="☰"; menuBtn.title="Menu — switch mode";
       menuBtn.addEventListener("click",function(ev){ ev.stopPropagation(); nav.classList.toggle("open"); fitGrid(); });
-      tabName=document.createElement("span"); tabName.id="mTabName"; tabName.textContent="Create";
+      tabName=document.createElement("span"); tabName.id="mTabName"; tabName.textContent="Text to Vector";
       nav.insertBefore(tabName,nav.firstChild);
       nav.insertBefore(menuBtn,nav.firstChild);
       nav.querySelectorAll("button[data-tab]").forEach(function(b){
@@ -1170,13 +1170,13 @@ html.mobi.view-desktop main{padding:0 10px 24px}
       var qb2=document.getElementById("qcBadge"); if(qb2) restore(qb2);
       restore(dock); restore(iconRail);
       var colLD=sheet.querySelector(".col-l");
-      move(vb,colR); move(rc,colLD||colR); /* v1.1.14: QC + Embedded cards live in the left column on desktop too */
+      move(vb,colR); var colPD=sheet.querySelector(".col-p"); move(rc,colPD||colLD||colR); if(colPD){ var lsD=document.getElementById("libSummaryCard"); if(lsD) colPD.appendChild(lsD); } /* v1.1.25: QC + Embedded cards and the Library summary live in the right panel, above Export */
       sheet.querySelectorAll(":scope > .card").forEach(function(c){ move(c,colR); });
       details.querySelectorAll(":scope > .card").forEach(function(c){ move(c,colR); });
       if(saveBtn&&utilWrap){ var ub=utilWrap.querySelector(".mutil-bottom"); if(ub) utilWrap.insertBefore(saveBtn,ub); else utilWrap.appendChild(saveBtn); } /* v1.1.15: Save proxy returns to the (desktop-hidden) utility stack */
       var ebD=document.getElementById("editorBar");
       if(ebD){ restore(ebD); if(colLD) colLD.appendChild(ebD); } /* Edit options in the left column */
-      if(exportCard){ restore(exportCard); if(colLD) colLD.appendChild(exportCard); } /* Export (incl. Save) directly below Edit */
+      if(exportCard){ restore(exportCard); var colPE=sheet.querySelector(".col-p"); if(colPE) colPE.appendChild(exportCard); else if(colLD) colLD.appendChild(exportCard); } /* v1.1.25: Export card at the bottom of the right panel */
       if(details) details.classList.remove("open");
     }
     syncTab();
@@ -1215,9 +1215,11 @@ html.mobi.view-desktop main{padding:0 10px 24px}
     <div class="logo-mark">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M4 20L14.5 9.5" stroke="#e9b44c" stroke-width="2.4" stroke-linecap="round"/><path d="M15.2 3.8c.9-.9 2.3-.9 3.2 0l1.8 1.8c.9.9.9 2.3 0 3.2l-2.5 2.5-5-5 2.5-2.6z" fill="#e9b44c"/><path d="M3 21l1.2-3.4L6.6 20 3 21z" fill="#f5cd6e"/></svg>
     </div>
-    <h1>VECTOR<b>FORGE</b><small>Text · Image → Stock-Ready Vector</small></h1>
+    <h1>Vector <b>Generator</b><small>Text · Image → Stock-Ready Vector</small></h1>
   </div>
   <div class="hspace"></div>
+  <button class="btn sm" id="btnStickerTop" disabled>✦ Sticker</button>
+  <button class="btn primary sm" id="btnExportTop">↓ Export</button>
   <span class="pill" id="keyPill"><span class="dot"></span><span id="keyPillTxt">No API key</span></span>
   <div class="viewseg" id="viewSeg" role="group" aria-label="View mode">
     <button type="button" data-view="auto" class="on">Auto</button>
@@ -1228,9 +1230,9 @@ html.mobi.view-desktop main{padding:0 10px 24px}
 </header>
 
 <nav class="tabs" id="tabBar">
-  <button data-tab="create" class="on"><span class="ic">✦</span>Create</button>
-  <button data-tab="trace"><span class="ic">◈</span>Trace Image</button>
-  <button data-tab="sets"><span class="ic">▤</span>Sets</button>
+  <button data-tab="create" class="on"><span class="ic">✦</span>Text to Vector</button>
+  <button data-tab="trace"><span class="ic">◈</span>Image to Vector</button>
+  <button data-tab="sets"><span class="ic">▤</span>Icon Generator</button>
   <button data-tab="pattern"><span class="ic">▩</span>Pattern</button>
   <button data-tab="library"><span class="ic">▦</span>Library</button>
     <button data-tab="settings"><span class="ic">⚙</span>Settings</button>
@@ -1428,12 +1430,6 @@ html.mobi.view-desktop main{padding:0 10px 24px}
               <button data-bg="white">White</button>
               <button data-bg="darkbg">Dark</button>
             </div>
-            <div class="zoomctl">
-              <button id="zoomOut" title="Zoom out">−</button>
-              <output id="zoomOutVal">100%</output>
-              <button id="zoomIn" title="Zoom in">+</button>
-              <button id="zoomFit" title="Fit" style="width:auto;padding:0 8px;font-size:15px;font-weight:700">FIT</button>
-            </div>
           </div>
         </div>
 
@@ -1447,6 +1443,14 @@ html.mobi.view-desktop main{padding:0 10px 24px}
           <div class="split hidden" id="stageSplit" style="width:100%">
             <div class="half" style="position:relative"><span class="half-tag" style="top:10px;left:12px">Original</span><img id="splitOrig" alt="original"></div>
             <div class="half" style="position:relative"><span class="half-tag" style="top:10px;left:12px">Vector</span><div class="holder" id="splitHolder" style="padding:8px"></div></div>
+          </div>
+          <div class="stage-zoombar">
+            <div class="zoomctl">
+              <button id="zoomOut" title="Zoom out">−</button>
+              <output id="zoomOutVal">100%</output>
+              <button id="zoomIn" title="Zoom in">+</button>
+              <button id="zoomFit" title="Fit" style="width:auto;padding:0 8px;font-size:15px;font-weight:700">FIT</button>
+            </div>
           </div>
         </div>
 
@@ -1497,7 +1501,24 @@ html.mobi.view-desktop main{padding:0 10px 24px}
 
         <div class="card">
           <h3 style="font-size:15px;font-weight:750;letter-spacing:2px;text-transform:uppercase;color:var(--dim);margin-bottom:12px">Export — stock-ready files</h3>
-          <div class="exp-row" style="margin-top:0">
+          <!-- v1.1.25: mockup export block — format tabs, editable file name, one big Export button (proxies for the real buttons below) -->
+          <div class="exp-block">
+            <div class="seg" id="expFmtSeg" role="group" aria-label="Export format">
+              <button data-fmt="svg" class="on">SVG</button><button data-fmt="eps">EPS</button><button data-fmt="png">PNG</button>
+            </div>
+            <div class="field" style="margin-top:12px">
+              <label>File name</label>
+              <input class="in" id="expName" type="text" autocomplete="off" spellcheck="false">
+            </div>
+            <button class="btn exp-go" id="btnExpGo" disabled>↓ Export SVG</button>
+          </div>
+          <div class="exp-row">
+            <button class="btn gold-ghost" id="btnPackAdobe" disabled>⬇ Adobe Stock Pack</button>
+            <button class="btn gold-ghost" id="btnPackSS" disabled>⬇ Shutterstock Pack</button>
+            <button class="btn gold-ghost" id="btnPackFreepik" disabled>⬇ Freepik Pack</button>
+            <button class="btn gold-ghost hidden" id="btnPackCommercial" disabled>⬇ Commercial Pack (Set)</button>
+          </div>
+          <div class="exp-row">
             <button class="btn primary" id="btnSvg" disabled>↓ SVG</button>
             <button class="btn primary" id="btnEps" disabled>↓ EPS</button>
             <button class="btn" id="btnPng" disabled>↓ PNG preview</button>
@@ -1507,12 +1528,6 @@ html.mobi.view-desktop main{padding:0 10px 24px}
             <button class="btn" id="btnSticker" disabled>✦ Make Sticker</button>
             <button class="btn" id="btnVariants" disabled>◐ Recolour Variants</button>
             <button class="btn" id="btnApplyPal" disabled>🎨 Apply Palette</button>
-          </div>
-          <div class="exp-row">
-            <button class="btn gold-ghost" id="btnPackAdobe" disabled>⬇ Adobe Stock Pack</button>
-            <button class="btn gold-ghost" id="btnPackSS" disabled>⬇ Shutterstock Pack</button>
-            <button class="btn gold-ghost" id="btnPackFreepik" disabled>⬇ Freepik Pack</button>
-            <button class="btn gold-ghost hidden" id="btnPackCommercial" disabled>⬇ Commercial Pack (Set)</button>
           </div>
           <div class="hint" style="margin-top:10px">Exports are automatically rescaled to pass both agencies' size rules (Adobe artboard 15–65 MP · Shutterstock artwork 4–25 MP), strokes are outlined, and every download carries the full title, a description and all 45 keywords embedded inside the file itself (the EPS also keeps the named groups). Packs add previews, metadata files and a pre-upload checklist.</div>
         </div>
@@ -1525,6 +1540,18 @@ html.mobi.view-desktop main{padding:0 10px 24px}
             <button class="btn sm" id="btnSetZip">↓ All items as SVG (ZIP)</button>
           </div>
           <div class="hint">Every item is its own named group — download singles here, or the whole set from Export above.</div>
+        </div>
+      </div>
+
+      <!-- v1.1.25: RIGHT PANEL — on desktop the layout script places the QC + metadata cards above this Library summary and the Export card below it -->
+      <div class="col-p">
+        <div class="card" id="libSummaryCard">
+          <h3>Library <span class="badge none" id="libSumBadge">0</span></h3>
+          <div class="hint" style="margin-top:0" id="libSumText">Nothing saved yet — generate or trace a design, then Save to Library.</div>
+          <div class="lib-sum-list" id="libSumList"></div>
+          <div class="exp-row">
+            <button class="btn sm" id="btnLibOpen">▦ Open Library</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1613,7 +1640,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
         <div class="statusline" id="setStatus"></div>
         <div class="statusline" id="setKeyStatus" style="margin-top:2px">No API key</div>
       </div>
-      <div class="sig">VectorForge v1.1.24</div>
+      <div class="sig">VectorForge v1.1.25</div>
     </div>
   </section>
 </main>
@@ -4513,7 +4540,7 @@ function download(blob,filename){
   document.body.appendChild(a); a.click();
   setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },600);
 }
-function currentBaseName(){ return slugify(state.current?.title||state.current?.subject||"vectorforge-artwork"); }
+function currentBaseName(){ const f=document.getElementById("expName"); const raw=f?String(f.value||"").trim():""; if(raw) return slugify(raw); return slugify(state.current?.title||state.current?.subject||"vectorforge-artwork"); }
 async function dupCheckOnExport(){
   if(!state.current) return;
   try{ showDupWarning(await checkDuplicate(state.current.svg)); }catch(e){}
@@ -8640,7 +8667,7 @@ new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
      ?mode=icons -> Sets tab    (Icon Generator)
    No/unknown param = unchanged default landing (Create). */
 (function(){
-  var MODES={text:"create",image:"trace",icons:"sets"};
+  var MODES={text:"create",image:"trace",icons:"sets",pattern:"pattern"};
   function applyMode(){
     try{
       var m=new URLSearchParams(location.search).get("mode");
@@ -8665,6 +8692,160 @@ new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
     proxy.addEventListener("click",function(){ target.click(); });
     if(window.MutationObserver) new MutationObserver(function(){ proxy.disabled=target.disabled; }).observe(target,{attributes:true,attributeFilter:["disabled"]});
   });
+})();
+</script>
+<style id="vf125style">
+/* ================= v1.1.25: Jasim's reference-mockup layout =================
+   Same system as the other CraftGrid tools: white top bar, LEFT INSPECTOR
+   (mode controls, prompt first), CENTRE artboard stage on light grey, RIGHT
+   PANEL (QC verdict + metadata, Library summary, Export block). The whole
+   theme flips light through the shared variables; the layout script places
+   the cards into .col-p on desktop. Phone-width keeps the compact workspace
+   (html.mobi) exactly as before — .col-p is hidden there and the same cards
+   open under the stage via the verdict strip, as they always did. */
+:root{
+  --bg:#eef0f4; --bg2:#e8ebf1;
+  --panel:#ffffff; --panel2:#f3f5f8; --panel3:#e9ecf2;
+  --line:#dfe3ec; --line2:#c9d0df;
+  --txt:#1d2434; --mut:#59637c; --dim:#8b93a7;
+  --gold:#cf9412; --gold2:#9a7208; --gold-dim:rgba(207,148,18,.12);
+  --shadow:0 18px 50px rgba(31,38,64,.15);
+  color-scheme:light;
+}
+body{background:var(--bg)}
+header{background:rgba(255,255,255,.93);border-bottom-color:var(--line)}
+::-webkit-scrollbar-thumb{background:#c3cadb}
+/* hard-coded dark spots from the dark theme, re-lit */
+.stage{background:#fbfbfc}
+.stage.checker{background:repeating-conic-gradient(#ffffff 0% 25%,#e3e6ec 0% 50%) 0 0/26px 26px}
+.lib-thumb{background:repeating-conic-gradient(#ffffff 0% 25%,#e6e9ef 0% 50%) 0 0/20px 20px}
+.var-item .vthumb{background:repeating-conic-gradient(#ffffff 0% 25%,#e6e9ef 0% 50%) 0 0/18px 18px}
+.tgl .tr{background:#ccd2de}
+input[type=range]{background:#d9dde6}
+.drop,.empty-lib{border-color:#c3c9d6}
+.field label,.tgl .tl,.qc li,.kw,.niche,.guide-sec p,.guide-sec li{color:#454e63}
+.toast{background:#232838;color:#f2f3f7}
+#autoStyleNote{background:rgba(255,255,255,.94);color:var(--gold2)}
+.statusline.err{color:#c23a34}.statusline.ok{color:#177a43}
+.pill.ok{color:#177a43}.pill.bad{color:#c23a34}
+.hactive.ok{color:#177a43}
+.dupwarn{color:#a02c26}.dupwarn b{color:#8c1f1a}
+.sw{border-color:rgba(0,0,0,.14)}
+html.mobi #mPalDots i{border-color:rgba(0,0,0,.14)}
+.modal-wrap{background:rgba(30,34,48,.45)}
+/* three-panel desktop grid: inspector | stage | right panel */
+.col-p{padding:22px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:18px;background:var(--panel);min-width:0}
+html:not(.mobi) #sheetWork .grid{grid-template-columns:300px minmax(0,1fr) 300px}
+html:not(.mobi) .col-p .rcards{grid-template-columns:1fr}
+html.mobi .col-p{display:none}
+html.mobi #btnExportTop,html.mobi #btnStickerTop{display:none}
+/* zoom cluster floats bottom-centre over the artboard, like the mockup */
+.stage-zoombar{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:7}
+.stage-zoombar .zoomctl{background:var(--panel);box-shadow:0 10px 26px rgba(31,38,64,.20)}
+/* mockup export block */
+.exp-block{margin-bottom:2px}
+.exp-block .seg{width:100%}
+.btn.exp-go{width:100%;margin-top:12px;padding:14px 16px;background:#171b26;color:#ffffff;border-color:#171b26;font-size:18.5px;box-shadow:0 10px 24px rgba(23,27,38,.25)}
+.btn.exp-go:hover{filter:brightness(1.18);border-color:#171b26}
+.btn.exp-go:disabled{opacity:.45;box-shadow:none}
+.exp-block + .exp-row{margin-top:12px}
+/* library summary rows */
+.lib-sum-list{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.lib-sum-list .ls-row{font-size:15.5px;font-weight:600;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* flash used by the header Export button */
+#sheetWork .card{scroll-margin-top:84px}
+.vf-flash{animation:vfFlash 1.4s ease}
+@keyframes vfFlash{0%,55%{box-shadow:0 0 0 3px var(--gold)}100%{box-shadow:0 0 0 0 transparent}}
+</style>
+<script>
+/* ================= v1.1.25: mockup-layout wiring (layout only) =================
+   Header Export scrolls to the Export card; header Sticker and the big
+   Export button are proxies for the real buttons (same pattern as the
+   v1.1.24 top bar); the file-name field is prefilled with the design's
+   default export name until Jasim edits it (currentBaseName reads it);
+   the Library summary mirrors the real Library grid. No engine changes. */
+(function(){
+  "use strict";
+  function $(s){ return document.querySelector(s); }
+  var expBtn=$("#btnExportTop");
+  if(expBtn) expBtn.addEventListener("click",function(){
+    var anchor=$("#btnSvg"); var card=anchor?anchor.closest(".card"):null;
+    if(!card) return;
+    card.scrollIntoView({behavior:"smooth",block:"start"});
+    card.classList.remove("vf-flash"); void card.offsetWidth; card.classList.add("vf-flash");
+  });
+  var stTop=$("#btnStickerTop"), stReal=$("#btnSticker");
+  if(stTop&&stReal){
+    var syncSt=function(){ stTop.disabled=!!stReal.disabled; }; syncSt();
+    stTop.addEventListener("click",function(){ if(!stReal.disabled) stReal.click(); });
+    if(window.MutationObserver) new MutationObserver(syncSt).observe(stReal,{attributes:true,attributeFilter:["disabled"]});
+  }
+  var fmt="svg";
+  var targets={svg:"#btnSvg",eps:"#btnEps",png:"#btnPng"};
+  var go=$("#btnExpGo"), seg=$("#expFmtSeg");
+  function syncGo(){
+    var t=$(targets[fmt]); if(!t||!go) return;
+    go.disabled=!!t.disabled;
+    go.textContent="↓ Export "+fmt.toUpperCase();
+    if(!t.disabled) prefillName();
+  }
+  if(seg) seg.querySelectorAll("button").forEach(function(b){
+    b.addEventListener("click",function(){
+      fmt=b.dataset.fmt||"svg";
+      seg.querySelectorAll("button").forEach(function(x){ x.classList.toggle("on",x===b); });
+      syncGo();
+    });
+  });
+  if(go){
+    go.addEventListener("click",function(){ var t=$(targets[fmt]); if(t&&!t.disabled) t.click(); });
+    ["#btnSvg","#btnEps","#btnPng"].forEach(function(s){
+      var t=$(s);
+      if(t&&window.MutationObserver) new MutationObserver(syncGo).observe(t,{attributes:true,attributeFilter:["disabled"]});
+    });
+    syncGo();
+  }
+  var nameIn=$("#expName"), nameDirty=false;
+  function defaultName(){ try{ return (typeof currentBaseName==="function")?currentBaseName():""; }catch(e){ return ""; } }
+  function trueDefault(){
+    /* currentBaseName() reads the field first — clear it momentarily so the
+       design's own default (title/subject) is what gets computed. */
+    if(!nameIn) return defaultName();
+    var v=nameIn.value; nameIn.value="";
+    var d=defaultName();
+    nameIn.value=v;
+    return d;
+  }
+  function prefillName(){
+    if(!nameIn||nameDirty) return;
+    var d=trueDefault(); if(d) nameIn.value=d;
+  }
+  if(nameIn) nameIn.addEventListener("input",function(){ nameDirty=nameIn.value.trim().length>0; });
+  var holder=$("#stageHolder"), metaBody=$("#metaBody");
+  if(window.MutationObserver){
+    if(holder) new MutationObserver(function(){ prefillName(); }).observe(holder,{childList:true});
+    if(metaBody) new MutationObserver(function(){ prefillName(); }).observe(metaBody,{childList:true,subtree:true});
+  }
+  function refreshLib(){
+    var grid=$("#libGrid"), badge=$("#libSumBadge"), list=$("#libSumList"), txt=$("#libSumText");
+    if(!grid||!badge||!list) return;
+    var items=grid.querySelectorAll(".lib-item");
+    badge.textContent=String(items.length);
+    badge.className="badge "+(items.length?"ready":"none");
+    list.innerHTML="";
+    for(var i=0;i<Math.min(4,items.length);i++){
+      var nm=items[i].querySelector(".lib-name");
+      var row=document.createElement("div"); row.className="ls-row";
+      row.textContent=nm?nm.textContent:"Design";
+      list.appendChild(row);
+    }
+    if(txt) txt.textContent=items.length?("Your saved designs, most recent first — open the Library to load, mark or export them."):"Nothing saved yet — generate or trace a design, then Save to Library.";
+  }
+  var libGrid=$("#libGrid");
+  if(libGrid&&window.MutationObserver) new MutationObserver(refreshLib).observe(libGrid,{childList:true});
+  var libOpen=$("#btnLibOpen");
+  if(libOpen) libOpen.addEventListener("click",function(){ if(typeof switchTab==="function") switchTab("library"); });
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",function(){ prefillName(); refreshLib(); });
+  setTimeout(function(){ prefillName(); refreshLib(); },700);
 })();
 </script>
 </body>
