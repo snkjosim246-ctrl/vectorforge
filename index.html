@@ -1590,32 +1590,18 @@ html.mobi.view-desktop main{padding:0 10px 24px}
       <h2 class="sec" style="margin-bottom:16px">Settings</h2>
       <div class="set-wrap">
         <div class="field">
-          <label>Your Gemini API key</label>
-          <div style="margin-bottom:9px">
-            <a class="btn gold-ghost sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center">🔑 Get API Key</a>
-            <div class="hint" style="margin-top:6px">No key yet? Get a free Gemini key from Google AI Studio — create or copy your key there, then come back and paste it below.</div>
-          </div>
-          <input class="in" id="keyIn" type="password" placeholder="Paste your Gemini API key" autocomplete="off">
-          <div class="hint">Stored only in this browser, on this device. VectorForge uses your own key — nothing is sent anywhere except Google's Gemini API.</div>
+          <label>Gemini API key</label>
+          <div class="hint">API key is set once in Jasim Studio.</div>
         </div>
         <div class="field">
           <label>Model</label>
           <select class="sel" id="modelSel"><option value="">Auto (best available)</option></select>
           <div class="hint">The list is discovered from your key at load. “Auto” picks the most reliable flash model.</div>
         </div>
-        <div style="display:flex;gap:9px;flex-wrap:wrap">
-          <button class="btn primary" id="btnSaveKey">Save &amp; Test Key</button>
-          <button class="btn" id="btnClearKey">Remove Key</button>
-        </div>
         <div class="statusline" id="setStatus"></div>
         <div class="statusline" id="setKeyStatus" style="margin-top:2px">No API key</div>
-        <div class="field" style="border-top:1px solid var(--line);padding-top:18px">
-          <label>VectorForge Pro</label>
-          <div id="proArea"></div>
-          <div class="hint">Free plan: 50 generation credits per day. Pro removes the limit — the state is stored only in this browser, no account, no payment handled by the tool.</div>
-        </div>
       </div>
-      <div class="sig">VectorForge v1.1.22 · Developed by <b>Jasim</b></div>
+      <div class="sig">VectorForge v1.1.23</div>
     </div>
   </section>
 </main>
@@ -2855,7 +2841,7 @@ if(typeof define === 'function' && define.amd){
 <script>
 "use strict";
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const APP_VERSION="1.1.22";
+const APP_VERSION="1.1.23";
 const state={
   key:"", models:[], model:"", style:"auto", ratio:"1:1",
   palette:null, customColors:["#e9b44c","#2ec4b6","#e63946","#f1fa8c","#22223b"],
@@ -4131,7 +4117,7 @@ async function onGenerate(){
   if(state.busy) return;
   const raw=$("#promptIn").value.trim();
   if(!raw){ setStatus("#createStatus","Write a description first.","err"); $("#promptIn").focus(); return; }
-  if(!getKey()){ setStatus("#createStatus","Add your Gemini API key in Settings first.","err"); switchTab("settings"); return; }
+  if(!getKey()){ setStatus("#createStatus","No Gemini key found. API key is set once in Jasim Studio.","err"); return; }
   const batch=$("#batchToggle").checked;
   const variations=$("#varToggle").checked&&!batch;
   const prompts=batch?raw.split(/\n+/).map(x=>x.trim()).filter(Boolean):[raw];
@@ -4200,7 +4186,7 @@ async function onRefine(){
   const c=state.current; if(!c) return;
   const inp=$("#refineIn"); const instr=(inp.value||"").trim();
   if(!instr){ toast("Type a correction first — e.g. 'make the ears bigger'"); inp.focus(); return; }
-  if(!getKey()){ toast("Add your Gemini key in Settings first"); switchTab("settings"); return; }
+  if(!getKey()){ toast("No Gemini key found — API key is set once in Jasim Studio."); return; }
   if(creditsLeft()<1){ toast(creditBlockMsg()); return; }
   setBusy("#btnRefine",true);
   try{
@@ -4404,7 +4390,7 @@ async function doTrace({live=false}={}){
   if(attempts>1&&!live) toast("Trace auto-simplified to stay under the 5,000-path budget");
   if(!live){
     if(getKey()) finishWithMetadata("vector illustration: "+subjMeta+" (traced from an image, "+proc.stats.pathCount+" paths, "+proc.stats.colourCount+" flat colours)");
-    else { renderMeta(); toast("Traced. Add your Gemini key in Settings for title & keywords."); }
+    else { renderMeta(); toast("Traced. Add your Gemini key in Jasim Studio for title & keywords."); }
   }
 }
 async function onTrace(){
@@ -5279,7 +5265,7 @@ async function onGenerateSet(){
   const kind=state.setKind;
   const theme=$("#setTheme").value.trim();
   if(!theme){ setStatus("#setStatus","Write a theme first.","err"); $("#setTheme").focus(); return; }
-  if(!getKey()){ setStatus("#setStatus","Add your Gemini API key in Settings first.","err"); switchTab("settings"); return; }
+  if(!getKey()){ setStatus("#setStatus","No Gemini key found. API key is set once in Jasim Studio.","err"); return; }
   if(creditsLeft()<1){ setStatus("#setStatus",creditBlockMsg(),"err"); return; }
   const count=state.setCount, [cols,rows]=SET_LAYOUTS[kind][count];
   /* v1.1.10: the THEME's own words win — style intent + requested background
@@ -5606,7 +5592,7 @@ async function onGeneratePattern(){
   if(state.busy) return;
   const theme=$("#patPrompt").value.trim();
   if(!theme){ setStatus("#patStatus","Write a pattern theme first.","err"); $("#patPrompt").focus(); return; }
-  if(!getKey()){ setStatus("#patStatus","Add your Gemini API key in Settings first.","err"); switchTab("settings"); return; }
+  if(!getKey()){ setStatus("#patStatus","No Gemini key found. API key is set once in Jasim Studio.","err"); return; }
   if(creditsLeft()<1){ setStatus("#patStatus",creditBlockMsg(),"err"); return; }
   setBusy("#btnPattern",true); $("#patBtnTxt").textContent="Generating pattern…";
   let lastErrors=[];
@@ -6474,7 +6460,7 @@ function init(){
   $("#btnEps").onclick=exportEPS;
   $("#btnPng").onclick=exportPNG;
   $("#btnSaveLib").onclick=saveToLibrary;
-  $("#btnMeta").onclick=()=>{ if(state.current&&getKey()){ toast("Regenerating metadata…"); finishWithMetadata(state.current.subject+" — "+(state.current.source==="trace"?"traced vector":"vector illustration")); } else toast("Add your Gemini key in Settings first"); };
+  $("#btnMeta").onclick=()=>{ if(state.current&&getKey()){ toast("Regenerating metadata…"); finishWithMetadata(state.current.subject+" — "+(state.current.source==="trace"?"traced vector":"vector illustration")); } else toast("Add your Gemini key in Jasim Studio first"); };
   /* v1.1.0 export extras */
   $("#btnSticker").onclick=makeSticker;
   $("#btnVariants").onclick=showRecolourVariants;
@@ -6512,18 +6498,7 @@ function init(){
   renderReleases();
   /* settings */
   const savedKey=cleanKey(localStorage.getItem("vf_gemini_key")||"");
-  if(savedKey){ $("#keyIn").value=savedKey; state.key=savedKey; }
-  $("#btnSaveKey").onclick=async()=>{
-    const k=cleanKey($("#keyIn").value);
-    if(!k){ setStatus("#setStatus","Paste a key first.","err"); return; }
-    localStorage.setItem("vf_gemini_key",k); state.key=k;
-    setStatus("#setStatus","Testing key…");
-    await testKeyAndDiscover(true);
-  };
-  $("#btnClearKey").onclick=()=>{
-    localStorage.removeItem("vf_gemini_key"); state.key=""; state.models=[]; $("#keyIn").value="";
-    setPill("bad","No API key"); setStatus("#setStatus","Key removed from this browser.","ok"); fillModelSelect();
-  };
+  if(savedKey){ state.key=savedKey; }
   $("#modelSel").onchange=e=>{ state.model=e.target.value; localStorage.setItem("vf_model",state.model); if(state.key) setPill("ok","Key active · "+(state.model||pickAutoModel(state.models))); };
   renderQC();
   renderCredits();
