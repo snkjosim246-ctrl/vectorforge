@@ -1615,7 +1615,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
           <div class="hint">Free plan: 50 generation credits per day. Pro removes the limit — the state is stored only in this browser, no account, no payment handled by the tool.</div>
         </div>
       </div>
-      <div class="sig">VectorForge v1.1.21 · Developed by <b>Jasim</b></div>
+      <div class="sig">VectorForge v1.1.22 · Developed by <b>Jasim</b></div>
     </div>
   </section>
 </main>
@@ -2855,7 +2855,7 @@ if(typeof define === 'function' && define.amd){
 <script>
 "use strict";
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const APP_VERSION="1.1.21";
+const APP_VERSION="1.1.22";
 const state={
   key:"", models:[], model:"", style:"auto", ratio:"1:1",
   palette:null, customColors:["#e9b44c","#2ec4b6","#e63946","#f1fa8c","#22223b"],
@@ -8645,5 +8645,26 @@ new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
 #vfCol #vfSaveSide{border-color:var(--gold);color:var(--gold2);font-weight:800}
 #vfCol #vfSaveSide.vf-off{opacity:.38;pointer-events:none;border-color:var(--line2);color:var(--dim);font-weight:700}
 </style>
+<script>
+/* ================= v1.1.22: ?mode= deep links =================
+   Jasim Studio links the three Vector tools separately:
+     ?mode=text  -> Create tab  (Text to Vector)
+     ?mode=image -> Trace tab   (Image to Vector)
+     ?mode=icons -> Sets tab    (Icon Generator)
+   No/unknown param = unchanged default landing (Create). */
+(function(){
+  var MODES={text:"create",image:"trace",icons:"sets"};
+  function applyMode(){
+    try{
+      var m=new URLSearchParams(location.search).get("mode");
+      var tab=MODES[(m||"").toLowerCase()];
+      if(tab&&typeof switchTab==="function") switchTab(tab);
+    }catch(e){}
+  }
+  if(document.readyState==="loading"){
+    document.addEventListener("DOMContentLoaded",function(){ applyMode(); setTimeout(applyMode,80); });
+  }else{ applyMode(); setTimeout(applyMode,80); }
+})();
+</script>
 </body>
 </html>
