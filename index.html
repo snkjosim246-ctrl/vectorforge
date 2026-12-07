@@ -173,6 +173,9 @@ input[type=range]::-moz-range-thumb{width:15px;height:15px;border-radius:50%;bac
 .kw{font-size:15px;background:var(--panel3);border:1px solid var(--line2);color:#c8cede;border-radius:99px;padding:3.5px 9px}
 .kw.hot{border-color:rgba(233,180,76,.55);color:var(--gold2)}
 .exp-row{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+.top-export{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--panel2,#14161d)}
+.top-export .te-label{font-size:12.5px;font-weight:750;letter-spacing:2px;text-transform:uppercase;color:var(--dim);margin-right:2px}
+.top-export .btn{flex:1;padding:9px 6px;font-size:15px}
 
 /* ---------- library ---------- */
 .lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:15px}
@@ -1239,6 +1242,15 @@ html.mobi.view-desktop main{padding:0 10px 24px}
     <div class="grid">
       <!-- LEFT: controls -->
       <div class="col-l">
+        <!-- v1.1.24: compact Export bar at the very top of the left column.
+             Proxy buttons — they click the real Export-card buttons and
+             mirror their disabled state; the originals stay untouched. -->
+        <div class="top-export" id="topExportBar" role="group" aria-label="Quick export">
+          <span class="te-label">Export</span>
+          <button type="button" class="btn primary" id="topBtnSvg" disabled>&darr; SVG</button>
+          <button type="button" class="btn primary" id="topBtnEps" disabled>&darr; EPS</button>
+          <button type="button" class="btn" id="topBtnPng" disabled>&darr; PNG</button>
+        </div>
         <!-- CREATE controls -->
         <div id="paneCreate">
           <h2 class="sec">Text to Vector</h2>
@@ -1601,7 +1613,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
         <div class="statusline" id="setStatus"></div>
         <div class="statusline" id="setKeyStatus" style="margin-top:2px">No API key</div>
       </div>
-      <div class="sig">VectorForge v1.1.23</div>
+      <div class="sig">VectorForge v1.1.24</div>
     </div>
   </section>
 </main>
@@ -2841,7 +2853,7 @@ if(typeof define === 'function' && define.amd){
 <script>
 "use strict";
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const APP_VERSION="1.1.23";
+const APP_VERSION="1.1.24";
 const state={
   key:"", models:[], model:"", style:"auto", ratio:"1:1",
   palette:null, customColors:["#e9b44c","#2ec4b6","#e63946","#f1fa8c","#22223b"],
@@ -8639,6 +8651,20 @@ new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
   if(document.readyState==="loading"){
     document.addEventListener("DOMContentLoaded",function(){ applyMode(); setTimeout(applyMode,80); });
   }else{ applyMode(); setTimeout(applyMode,80); }
+})();
+</script>
+<script>
+/* v1.1.24: wire the top-of-column Export bar — proxies for the real
+   #btnSvg/#btnEps/#btnPng (same handlers, same output), disabled state
+   mirrored live, exactly like the existing icon-rail proxies. */
+(function(){
+  [["topBtnSvg","btnSvg"],["topBtnEps","btnEps"],["topBtnPng","btnPng"]].forEach(function(pair){
+    var proxy=document.getElementById(pair[0]), target=document.getElementById(pair[1]);
+    if(!proxy||!target) return;
+    proxy.disabled=target.disabled;
+    proxy.addEventListener("click",function(){ target.click(); });
+    if(window.MutationObserver) new MutationObserver(function(){ proxy.disabled=target.disabled; }).observe(target,{attributes:true,attributeFilter:["disabled"]});
+  });
 })();
 </script>
 </body>
