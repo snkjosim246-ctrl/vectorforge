@@ -1170,13 +1170,13 @@ html.mobi.view-desktop main{padding:0 10px 24px}
       var qb2=document.getElementById("qcBadge"); if(qb2) restore(qb2);
       restore(dock); restore(iconRail);
       var colLD=sheet.querySelector(".col-l");
-      move(vb,colR); var colPD=sheet.querySelector(".col-p"); move(rc,colPD||colLD||colR); if(colPD){ var lsD=document.getElementById("libSummaryCard"); if(lsD) colPD.appendChild(lsD); } /* v1.1.25: QC + Embedded cards and the Library summary live in the right panel, above Export */
+      move(vb,colR); var colPD=sheet.querySelector(".col-p"); move(rc,colPD||colLD||colR); if(colPD){ var lsD=document.getElementById("libSummaryCard"); if(lsD) colPD.appendChild(lsD); } /* v1.1.26: QC + Embedded cards and the Library summary live in the right panel, above Export */
       sheet.querySelectorAll(":scope > .card").forEach(function(c){ move(c,colR); });
       details.querySelectorAll(":scope > .card").forEach(function(c){ move(c,colR); });
       if(saveBtn&&utilWrap){ var ub=utilWrap.querySelector(".mutil-bottom"); if(ub) utilWrap.insertBefore(saveBtn,ub); else utilWrap.appendChild(saveBtn); } /* v1.1.15: Save proxy returns to the (desktop-hidden) utility stack */
       var ebD=document.getElementById("editorBar");
       if(ebD){ restore(ebD); if(colLD) colLD.appendChild(ebD); } /* Edit options in the left column */
-      if(exportCard){ restore(exportCard); var colPE=sheet.querySelector(".col-p"); if(colPE) colPE.appendChild(exportCard); else if(colLD) colLD.appendChild(exportCard); } /* v1.1.25: Export card at the bottom of the right panel */
+      if(exportCard){ restore(exportCard); var colPE=sheet.querySelector(".col-p"); if(colPE) colPE.appendChild(exportCard); else if(colLD) colLD.appendChild(exportCard); } /* v1.1.26: Export card at the bottom of the right panel */
       if(details) details.classList.remove("open");
     }
     syncTab();
@@ -1323,7 +1323,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
           <input type="file" id="fileIn" accept="image/png,image/jpeg,image/webp" class="hidden">
           <div class="field" style="margin-top:16px">
             <label>Colours <span>— fewer = cleaner, more logo-like</span></label>
-            <div class="rng-row"><input type="range" id="trColors" min="2" max="32" step="1" value="12"><output id="trColorsOut">12</output></div>
+            <div class="rng-row"><input type="range" id="trColors" min="2" max="64" step="1" value="12"><output id="trColorsOut">12</output></div>
           </div>
           <div class="field">
             <label>Detail <span>— path precision</span></label>
@@ -1501,7 +1501,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
 
         <div class="card">
           <h3 style="font-size:15px;font-weight:750;letter-spacing:2px;text-transform:uppercase;color:var(--dim);margin-bottom:12px">Export — stock-ready files</h3>
-          <!-- v1.1.25: mockup export block — format tabs, editable file name, one big Export button (proxies for the real buttons below) -->
+          <!-- v1.1.26: mockup export block — format tabs, editable file name, one big Export button (proxies for the real buttons below) -->
           <div class="exp-block">
             <div class="seg" id="expFmtSeg" role="group" aria-label="Export format">
               <button data-fmt="svg" class="on">SVG</button><button data-fmt="eps">EPS</button><button data-fmt="png">PNG</button>
@@ -1543,7 +1543,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
         </div>
       </div>
 
-      <!-- v1.1.25: RIGHT PANEL — on desktop the layout script places the QC + metadata cards above this Library summary and the Export card below it -->
+      <!-- v1.1.26: RIGHT PANEL — on desktop the layout script places the QC + metadata cards above this Library summary and the Export card below it -->
       <div class="col-p">
         <div class="card" id="libSummaryCard">
           <h3>Library <span class="badge none" id="libSumBadge">0</span></h3>
@@ -1640,7 +1640,7 @@ html.mobi.view-desktop main{padding:0 10px 24px}
         <div class="statusline" id="setStatus"></div>
         <div class="statusline" id="setKeyStatus" style="margin-top:2px">No API key</div>
       </div>
-      <div class="sig">VectorForge v1.1.25</div>
+      <div class="sig">VectorForge v1.1.26</div>
     </div>
   </section>
 </main>
@@ -3408,7 +3408,7 @@ function analyzeArtwork(svgStr){
   if(bb){ bb.w=bb.x1-bb.x; bb.h=bb.y1-bb.y; }
   return {vb,bbox:bb,paths,crossings,sampled:skip>1};
 }
-function strHash(s){ let h=0; for(let i=0;i<s.length;i+=97){ h=(h*31+s.charCodeAt(i))|0; } return s.length+":"+h; }
+function strHash(s){ /* v1.1.26 fix: full-string hash — the old every-97th-char sample collided for small edits (e.g. a refine recolour), so exports could return the pre-edit cached file. */ let h=5381; for(let i=0;i<s.length;i++){ h=((h*33)^s.charCodeAt(i))|0; } return s.length+":"+h; }
 const _normCache={};
 /* F1: rescale an SVG so artboard lands in Adobe's 15–65 MP window and artwork in
    Shutterstock's 4–25 MP window at the same time (uniform scale, lossless). */
@@ -4225,6 +4225,30 @@ async function onRefine(){
   const c=state.current; if(!c) return;
   const inp=$("#refineIn"); const instr=(inp.value||"").trim();
   if(!instr){ toast("Type a correction first — e.g. 'make the ears bigger'"); inp.focus(); return; }
+  /* UNLIMITED/REFINE v1.1.26: simple colour changes are applied LOCALLY to the current
+     design (dominant fill swapped, every path/coordinate untouched, no AI call, no credit).
+     Anything else falls through to the AI refine below. */
+  {
+    const WORDS={red:"#e03131",crimson:"#c2255c",orange:"#f08c00",gold:"#e8b33c",golden:"#e8b33c",yellow:"#f2c531",green:"#3d9e50",mint:"#7fd6a4",teal:"#12a5a5",blue:"#2f6fd0",navy:"#1f3a6e",sky:"#6db3e8",purple:"#7b2d8b",violet:"#7048c9",lavender:"#b49ae0",pink:"#ef7fb0",magenta:"#d6336c",coral:"#ff7f5c",peach:"#ffb38a",brown:"#8a5a2b",maroon:"#7a2230",black:"#22252b",white:"#ffffff",silver:"#c0c6cf",grey:"#8a929e",gray:"#8a929e",cream:"#f6e8c8"};
+    const low=instr.toLowerCase();
+    const hexM=low.match(/#[0-9a-f]{6}\b/) || low.match(/#[0-9a-f]{3}\b/);
+    let target=hexM?hexM[0]:null;
+    if(!target && /(colou?r|fill|make|change|turn)/.test(low)){ for(const w in WORDS){ if(new RegExp("\\b"+w+"\\b").test(low)){ target=WORDS[w]; break; } } }
+    if(target && /(colou?r|fill|make|change|turn|paint)/.test(low)){
+      if(/^#[0-9a-f]{3}$/.test(target)) target="#"+target[1]+target[1]+target[2]+target[2]+target[3]+target[3];
+      const fills={}; let m; const re=/fill="([^"]+)"/gi;
+      while((m=re.exec(c.svg))){ const f=m[1].toLowerCase(); if(f!=="none") fills[f]=(fills[f]||0)+1; }
+      const dom=Object.keys(fills).sort((a,b)=>fills[b]-fills[a])[0];
+      if(dom && dom!==target){
+        state._refineUndo=c;
+        const esc=dom.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+        refreshCurrent(c.svg.replace(new RegExp('fill="'+esc+'"',"gi"),'fill="'+target+'"'));
+        $("#btnUndoRefine").classList.remove("hidden");
+        inp.value=""; toast("Refined locally: main colour → "+target+" (no AI used)");
+        return;
+      }
+    }
+  }
   if(!getKey()){ toast("No Gemini key found — API key is set once in Jasim Studio."); return; }
   if(creditsLeft()<1){ toast(creditBlockMsg()); return; }
   setBusy("#btnRefine",true);
@@ -7783,7 +7807,7 @@ function vfCloseTpl(){ var ov=document.getElementById("vfTplOverlay"); if(ov) ov
 function vfBuildTplOverlay(){
   if(document.getElementById("vfTplOverlay")) return;
   var ov=document.createElement("div"); ov.id="vfTplOverlay"; ov.hidden=true;
-  ov.innerHTML="<div class=\"vf-tpl-panel\"><div class=\"vf-tpl-head\"><div><b>Templates</b><span>One tap applies it to the canvas</span></div><button type=\"button\" id=\"vfTplClose\" title=\"Close\">✕</button></div><div class=\"vf-tpl-grid\" id=\"vfTplGrid\"></div></div>";
+  ov.innerHTML="<div class=\"vf-tpl-panel\"><div class=\"vf-tpl-head\"><div><b>Templates — Examples</b><span>Examples only — starting points, not limits. One tap applies it to the canvas; everything stays editable afterwards.</span></div><button type=\"button\" id=\"vfTplClose\" title=\"Close\">✕</button></div><div class=\"vf-tpl-grid\" id=\"vfTplGrid\"></div></div>";
   document.body.appendChild(ov);
   $("#vfTplClose").addEventListener("click",vfCloseTpl);
   ov.addEventListener("click",function(e){ if(e.target===ov) vfCloseTpl(); });
@@ -7827,7 +7851,7 @@ function vfBuildUI(){
   +"  </div>"
   +"</div>"
   +"<button type=\"button\" class=\"vf-btn vf-big\" id=\"vfSaveSide\">▦ Save to Library</button>"
-  +"<button type=\"button\" class=\"vf-btn vf-big\" id=\"vfTplBtn\">▦ Templates<span class=\"vf-tpl-name\" id=\"vfTplName\"></span></button>"
+  +"<button type=\"button\" class=\"vf-btn vf-big\" id=\"vfTplBtn\">▦ Templates (Examples)<span class=\"vf-tpl-name\" id=\"vfTplName\"></span></button>"
   +"<button type=\"button\" class=\"vf-btn vf-big\" id=\"vfAutoFix\" hidden>Auto-fix weak (0)</button>"
   +"<button type=\"button\" class=\"vf-btn vf-big\" id=\"vfAIRearr\">✦ AI Rearrange</button>";
   util.appendChild(col);
@@ -8695,7 +8719,7 @@ new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
 })();
 </script>
 <style id="vf125style">
-/* ================= v1.1.25: Jasim's reference-mockup layout =================
+/* ================= v1.1.26: Jasim's reference-mockup layout =================
    Same system as the other CraftGrid tools: white top bar, LEFT INSPECTOR
    (mode controls, prompt first), CENTRE artboard stage on light grey, RIGHT
    PANEL (QC verdict + metadata, Library summary, Export block). The whole
@@ -8758,7 +8782,7 @@ html.mobi #btnExportTop,html.mobi #btnStickerTop{display:none}
 @keyframes vfFlash{0%,55%{box-shadow:0 0 0 3px var(--gold)}100%{box-shadow:0 0 0 0 transparent}}
 </style>
 <script>
-/* ================= v1.1.25: mockup-layout wiring (layout only) =================
+/* ================= v1.1.26: mockup-layout wiring (layout only) =================
    Header Export scrolls to the Export card; header Sticker and the big
    Export button are proxies for the real buttons (same pattern as the
    v1.1.24 top bar); the file-name field is prefilled with the design's
@@ -8846,6 +8870,27 @@ html.mobi #btnExportTop,html.mobi #btnStickerTop{display:none}
   if(libOpen) libOpen.addEventListener("click",function(){ if(typeof switchTab==="function") switchTab("library"); });
   if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",function(){ prefillName(); refreshLib(); });
   setTimeout(function(){ prefillName(); refreshLib(); },700);
+})();
+</script>
+
+<script id="vf-unlimited-hex">
+/* UNLIMITED v1.1.26: every colour control gets a free-type hex box beside the native picker.
+   Native <input type=color> already opens the full system picker (all colours); the hex box
+   makes any typed #RRGGBB exact. MutationObserver covers dynamically-built controls. */
+(function(){
+  function norm(v){ v=(v||'').trim(); if(!v.startsWith('#')) v='#'+v; return /^#[0-9a-fA-F]{6}$/.test(v)?v.toLowerCase():null; }
+  function addHex(inp){
+    if(inp.dataset.hexPaired||!inp.parentNode) return; inp.dataset.hexPaired='1';
+    var tx=document.createElement('input'); tx.type='text'; tx.className='vf-hexbox'; tx.value=inp.value;
+    tx.setAttribute('aria-label','Hex colour — type any #RRGGBB'); tx.spellcheck=false; tx.style.cssText='width:86px;min-height:32px;font:inherit;font-size:13px;padding:4px 6px;border:1px solid #8884;border-radius:6px;background:transparent;color:inherit';
+    inp.insertAdjacentElement('afterend',tx);
+    inp.addEventListener('input',function(){ tx.value=inp.value; });
+    function commit(){ var v=norm(tx.value); if(v){ inp.value=v; inp.dispatchEvent(new Event('input',{bubbles:true})); inp.dispatchEvent(new Event('change',{bubbles:true})); tx.value=v; } else { tx.value=inp.value; } }
+    tx.addEventListener('change',commit); tx.addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); commit(); }});
+  }
+  function scan(r){ (r||document).querySelectorAll('input[type="color"]').forEach(addHex); }
+  new MutationObserver(function(ms){ ms.forEach(function(m){ m.addedNodes.forEach(function(n){ if(n.nodeType===1){ if(n.matches&&n.matches('input[type="color"]')) addHex(n); scan(n); } }); }); }).observe(document.documentElement,{childList:true,subtree:true});
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',function(){scan(document);}); else scan(document);
 })();
 </script>
 </body>
